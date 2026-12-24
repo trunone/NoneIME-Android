@@ -1,0 +1,12 @@
+# Gradle
+.externalNativeBuild/
+.gradle/
+.idea/
+LatinIME.iml
+build/
+local.properties
+
+.kotlin/
+native/obj_arm64/
+native/link_objs.txt
+native/sources_arm64.txt

@@ -1,0 +1,70 @@
+plugins {
+    id 'com.android.application' version '8.10.1'
+    id 'org.jetbrains.kotlin.android' version '2.2.20'
+}
+
+android {
+    namespace 'com.github.trunone.nonime'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.github.trunone.nonime'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile 'java/AndroidManifest.xml'
+            java.srcDirs = ['java/src', 'common/src']
+            res.srcDirs = ['java/res']
+            assets.srcDirs = ['java/assets']
+            jniLibs.srcDirs = ['java/jniLibs']
+        }
+        test {
+            java.srcDirs = ['src/test/java']
+        }
+    }
+
+    aaptOptions {
+        noCompress 'dict'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+            // Signed with the debug key so the release build is installable for local testing/sideloading.
+            signingConfig signingConfigs.debug
+            proguardFiles 'java/proguard.flags'
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'androidx.viewpager:viewpager:1.0.0'
+    implementation 'androidx.annotation:annotation:1.8.0'
+    implementation 'com.google.code.findbugs:jsr305:3.0.2'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}

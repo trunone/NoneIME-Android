@@ -1,0 +1,509 @@
+package com.github.trunone.nonime.imecore
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.util.UUID
+
+/// 測試環境 — 首次引用時建 temp sharedDir 並複製資料檔（phrases.bin/t2s/s2t）。
+/// 單例（WikiCorpus.shared 等）首次存取即載入，故所有測試類別開頭需先 touch TestEnv。
+object TestEnv {
+    init {
+        val dir = File(System.getProperty("java.io.tmpdir"), "nonime_test_shared_${UUID.randomUUID()}")
+        dir.mkdirs()
+        AppEnv.sharedDir = dir.path
+        AppEnv.ensureDirs()
+        // gradle 單元測試 working dir = app/ 模組目錄
+        val assets = File("java/assets")
+        for (name in listOf("cintable.bin", "phrases.bin", "t2s.json", "s2t.json", "zhuyin_data.bin", "pinyin_data.bin", "char_freq.bin")) {
+            val src = File(assets, name)
+            if (src.exists()) src.copyTo(File(dir, name), overwrite = true)
+        }
+    }
+
+    fun touch() {}
+}
+
+// === Test doubles ===
+
+class MockPrefs(
+    override var suggestEnabled: Boolean = true,
+    override var autoCommit: Boolean = false,
+    override var overflowAutoCommit: Boolean = false,
+    override var fuzzyMatch: Boolean = false,
+    override var showCodeHint: Boolean = false,
+    override var suggestStrategy: String = "general",
+    override var wordCorpus: String = "moedict",
+    override var charSuggest: Boolean = false,
+    override var regionVariant: String = "tw",
+    override var punctuationPairing: Boolean = true,
+    override var homophoneMultiReading: Boolean = false,
+    override var uppercaseLettersInChinese: Boolean = false,
+    override var hideImpossibleKeys: Boolean = false,
+) : IMEPreferences {
+    override fun domainEnabled(key: String) = true
+    override fun domainPriority(key: String) = 0
+}
+
+class MockEngineDelegate : InputEngineDelegate {
+    val composingUpdates = mutableListOf<String>()
+    val candidateUpdates = mutableListOf<List<String>>()
+    val commits = mutableListOf<String>()
+    val commitPairs = mutableListOf<Pair<String, String>>()
+    var clearCount = 0
+    val toasts = mutableListOf<String>()
+    var deleteBackCount = 0
+    val suggestions = mutableListOf<List<String>>()
+    val pastedTexts = mutableListOf<String>()
+    val codeHints = mutableListOf<String>()
+
+    override fun engineDidUpdateComposing(text: String) { composingUpdates.add(text) }
+    override fun engineDidUpdateCandidates(candidates: List<String>) { candidateUpdates.add(candidates) }
+    override fun engineDidCommit(text: String) { commits.add(text) }
+    override fun engineDidCommitPair(left: String, right: String) { commitPairs.add(left to right) }
+    override fun engineDidClearComposing() { clearCount += 1 }
+    override fun engineDidShowToast(text: String) { toasts.add(text) }
+    override fun engineDidShowCodeHint(text: String, duration: Double) { codeHints.add(text) }
+    override fun engineDidDeleteBack() { deleteBackCount += 1 }
+    override fun engineDidSuggest(suggestions: List<String>) { this.suggestions.add(suggestions) }
+    override fun engineDidPasteText(text: String) { pastedTexts.add(text) }
+}
+
+// === Fixtures ===
+
+const val FIXTURE_CIN = """%gen_inp
+%ename Test
+%cname 測試表
+%selkey 1234567890
+%chardef begin
+a 日
+aa 昌
+ab 明
+b 月
+ba 朋
+hj 手
+hj 乎
+zb 「
+zzzz 龘
+%chardef end
+"""
+
+fun makeFixtureTable(): CINTable {
+    val path = File(System.getProperty("java.io.tmpdir"), "ohmybias_test_${UUID.randomUUID()}.cin")
+    path.writeText(FIXTURE_CIN, Charsets.UTF_8)
+    val table = CINTable()
+    table.loadCin(path.path)
+    path.delete()
+    return table
+}
+
+fun makeEngine(prefs: MockPrefs = MockPrefs(), pinned: PinnedOrder? = null): Pair<InputEngine, MockEngineDelegate> {
+    val engine = InputEngine(
+        cinTable = makeFixtureTable(),
+        pinnedOrder = pinned ?: PinnedOrder(File(AppEnv.sharedDir, "pinned_${UUID.randomUUID()}.txt").path),
+        suggestionEngine = SuggestionEngine(prefs = prefs),
+        prefs = prefs,
+    )
+    val mock = MockEngineDelegate()
+    engine.delegate = mock
+    return engine to mock
+}
+
+// === Tests ===
+
+class CINTableTest {
+    init { TestEnv.touch() }
+
+    @Test
+    fun cinCompileRoundtrip() {
+        val table = makeFixtureTable()
+        assertFalse("fixture table loads", table.isEmpty)
+        assertEquals("cname parsed", "測試表", table.cinName)
+        assertEquals("single code lookup", listOf("日"), table.lookup("a"))
+        assertEquals("two-key code lookup", listOf("明"), table.lookup("ab"))
+        assertEquals("multi-candidate code", setOf("手", "乎"), table.lookup("hj").toSet())
+        assertTrue("hasPrefix a", table.hasPrefix("a"))
+        assertFalse("no prefix q", table.hasPrefix("q"))
+        assertEquals("valid next keys after a", setOf('a', 'b'), table.validNextKeys("a"))
+        assertEquals("wildcard a*", setOf("昌", "明"), table.wildcardLookup("a*").toSet())
+        assertTrue("reverse lookup", table.reverseLookup("明").contains("ab"))
+    }
+}
+
+class InputEngineTest {
+    init { TestEnv.touch() }
+
+    @Test
+    fun composeAndCommit() {
+        val (engine, mock) = makeEngine()
+        engine.handleLetter("a")
+        assertEquals("composing after letter", "a", engine.composing)
+        assertEquals("composing update is lowercase when option disabled", "a", mock.composingUpdates.last())
+        assertEquals("candidate 日 shown", "日", mock.candidateUpdates.last().firstOrNull())
+        engine.handleSpace()
+        assertEquals("space commits first candidate", "日", mock.commits.last())
+        assertEquals("composing cleared after commit", "", engine.composing)
+    }
+
+    @Test
+    fun composingDisplaysUppercaseInChineseModeWhenEnabled() {
+        val (engine, mock) = makeEngine(MockPrefs(uppercaseLettersInChinese = true))
+        engine.handleLetter("a")
+        assertEquals("A", mock.composingUpdates.last())
+        engine.handleLetter("b")
+        assertEquals("AB", mock.composingUpdates.last())
+    }
+
+    @Test
+    fun composingDisplaysLowercaseInChineseModeWhenDisabled() {
+        val (engine, mock) = makeEngine(MockPrefs(uppercaseLettersInChinese = false))
+        engine.handleLetter("a")
+        assertEquals("a", mock.composingUpdates.last())
+        engine.handleLetter("b")
+        assertEquals("ab", mock.composingUpdates.last())
+    }
+
+    @Test
+    fun reverseLookupDisplaysUppercaseWhenEnabled() {
+        val (engineEnabled, mockEnabled) = makeEngine(MockPrefs(uppercaseLettersInChinese = true, showCodeHint = true))
+        engineEnabled.handleLetter("a")
+        engineEnabled.handleLetter("a")
+        assertEquals("A", engineEnabled.shortestCodeHint("日"))
+
+        engineEnabled.handleSpace() // commits 昌
+        assertTrue("code hint shows uppercase AB", mockEnabled.codeHints.last().contains("A") || mockEnabled.codeHints.last().contains("AB"))
+
+        val (engineDisabled, mockDisabled) = makeEngine(MockPrefs(uppercaseLettersInChinese = false, showCodeHint = true))
+        engineDisabled.handleLetter("a")
+        engineDisabled.handleLetter("a")
+        assertEquals("a", engineDisabled.shortestCodeHint("日"))
+
+        engineDisabled.handleSpace() // commits 昌
+        assertTrue("code hint shows lowercase", mockDisabled.codeHints.last().contains("a"))
+    }
+
+    @Test
+    fun pinnedOrder() {
+        // 檔案格式：一行一碼、tab 分欄；非 BMP 字原樣一欄
+        val parsed = PinnedOrder.parse("hj\t乎\t手\nab\t𠮷\t明\n\n")
+        assertEquals(listOf("乎", "手"), parsed["hj"])
+        assertEquals(listOf("𠮷", "明"), parsed["ab"])
+        assertEquals(parsed, PinnedOrder.parse(PinnedOrder.serialize(parsed)))
+
+        // 沒有檔案 → 內建預設 hj → 手乎；apply 只重排、不增減
+        val path = File(AppEnv.sharedDir, "pinned_${UUID.randomUUID()}.txt").path
+        val store = PinnedOrder(path)
+        assertEquals(listOf("手", "乎", "x"), store.apply(listOf("乎", "手", "x"), "hj"))
+        assertEquals(listOf("a", "b"), store.apply(listOf("a", "b"), "zz"))
+
+        // 引擎：,,PIN → 打 hj → 選 乎 → 空白確認 → 再打 hj 時 乎 排第一；,,UNPINhj 後回字表原序
+        val (engine, _) = makeEngine(pinned = store)
+        for (c in listOf(",", ",", "p", "i", "n")) engine.handleLetter(c)
+        engine.handleSpace()
+        engine.handleLetter("h"); engine.handleLetter("j")
+        val idx = engine.currentCandidates.indexOf("乎")
+        assertTrue("hj shows 乎 in pin mode", idx >= 0)
+        engine.selectCandidate(idx)
+        engine.handleSpace()
+        engine.handleLetter("h"); engine.handleLetter("j")
+        assertEquals("乎", engine.currentCandidates.first())
+        engine.handleEscape()
+        assertEquals(listOf("乎"), PinnedOrder(path).chars("hj"))
+        for (c in listOf(",", ",", "u", "n", "p", "i", "n", "h", "j")) engine.handleLetter(c)
+        engine.handleSpace()
+        engine.handleLetter("h"); engine.handleLetter("j")
+        assertEquals(engine.cinTable.lookup("hj"), engine.currentCandidates)
+        assertEquals(null, PinnedOrder(path).chars("hj"))
+    }
+
+    @Test
+    fun commitComposingRaw() {
+        // 有候選但使用者要英文單字：點組字碼原樣上屏（不帶尾隨空格）
+        val (engine, mock) = makeEngine()
+        engine.handleLetter("a")
+        assertTrue("有候選", engine.currentCandidates.isNotEmpty())
+        engine.commitComposingRaw()
+        assertEquals("原樣送出字母", "a", mock.commits.last())
+        assertEquals("送出後清空 composing", "", engine.composing)
+        assertTrue("送出後清空候選", engine.currentCandidates.isEmpty())
+        // composing 空時無動作
+        val commitCount = mock.commits.size
+        engine.commitComposingRaw()
+        assertEquals("composing 空時無動作", commitCount, mock.commits.size)
+    }
+
+    @Test
+    fun inputLimitAndSpaceWithNoCandidates() {
+        val (engine, mock) = makeEngine()
+        // fixture 表 maxCodeLength=4 → 上限 4；多打的字母直接忽略
+        for (ch in "hello") engine.handleLetter(ch.toString())
+        assertEquals("超過上限的字母被忽略", "hell", engine.composing)
+        assertTrue("無候選", engine.currentCandidates.isEmpty())
+        // 無候選按空白：不送出、不輸出空白、組字保留
+        engine.handleSpace()
+        assertEquals("無候選按空白不送出任何字", 0, mock.commits.size)
+        assertEquals("組字保留", "hell", engine.composing)
+        // 再打新字母：先清掉全部舊組字，只留新字母
+        engine.handleLetter("a")
+        assertEquals("新字母清掉舊組字", "a", engine.composing)
+        assertEquals("新字母候選", listOf("日"), engine.currentCandidates)
+        engine.handleSpace()
+        assertEquals("有候選時空白仍送出首選", "日", mock.commits.last())
+        // composing 空時 handleSpace 無動作（service 層才輸出空白）
+        val commitCount = mock.commits.size
+        engine.handleSpace()
+        assertEquals("composing 空時 handleSpace 無動作", commitCount, mock.commits.size)
+    }
+
+    @Test
+    fun overflowAutoCommit() {
+        // 預設關：已達上限（fixture 4 碼）後多打的字母忽略，組字與候選保留
+        val (engine, mock) = makeEngine()
+        for (ch in "zzzzz") engine.handleLetter(ch.toString())
+        assertEquals("達上限後多餘字母忽略", "zzzz", engine.composing)
+        assertEquals("滿碼候選保留", listOf("龘"), engine.currentCandidates)
+        engine.handleSpace()
+        assertEquals("空白送出首選", "龘", mock.commits.last())
+
+        // 開啟頂字上屏：滿碼再打一鍵送出首選、開始下一字
+        val (engine2, mock2) = makeEngine(MockPrefs(overflowAutoCommit = true))
+        for (ch in "zzzzz") engine2.handleLetter(ch.toString())
+        assertEquals("頂字上屏送出 zzzz 首選", "龘", mock2.commits.last())
+        assertEquals("頂字後以新鍵開始下一字", "z", engine2.composing)
+    }
+
+    @Test
+    fun backspaceAndEscape() {
+        val (engine, mock) = makeEngine()
+        engine.handleLetter("a")
+        engine.handleLetter("b")
+        assertEquals("composing ab", "ab", engine.composing)
+        engine.handleBackspace()
+        assertEquals("backspace drops last key", "a", engine.composing)
+        engine.handleEscape()
+        assertEquals("escape clears composing", "", engine.composing)
+        assertTrue("nothing committed", mock.commits.isEmpty())
+    }
+
+    @Test
+    fun vrsfQuickSelect() {
+        val (engine, mock) = makeEngine()
+        engine.handleLetter("h")
+        engine.handleLetter("j")
+        assertTrue("hj has two candidates", engine.currentCandidates.size >= 2)
+        val second = engine.currentCandidates[1]
+        assertTrue("VRSF v selects 2nd candidate", engine.handleVRSF("v"))
+        assertEquals("v committed second candidate", second, mock.commits.last())
+    }
+
+    @Test
+    fun punctuationPairing() {
+        val (engine, mock) = makeEngine()
+        engine.handleLetter("z")
+        engine.handleLetter("b")
+        engine.handleSpace()
+        assertEquals("paired punctuation committed as pair", 1, mock.commitPairs.size)
+        assertEquals("「」 pair", "「" to "」", mock.commitPairs.last())
+    }
+
+    /// 符號鍵不經組字流程，改問 pairedRight —— 半形括號/雙引號也要配，單引號不配
+    @Test
+    fun pairedRightForSymbolKeys() {
+        val (engine, _) = makeEngine()
+        assertEquals("（ pairs", "）", engine.pairedRight("（"))
+        assertEquals("【 pairs", "】", engine.pairedRight("【"))
+        assertEquals("half-width ( pairs", ")", engine.pairedRight("("))
+        assertEquals("half-width [ pairs", "]", engine.pairedRight("["))
+        assertEquals("half-width { pairs", "}", engine.pairedRight("{"))
+        assertEquals("double quote pairs", "\"", engine.pairedRight("\""))
+        assertEquals("single quote does not pair", null, engine.pairedRight("'"))
+        assertEquals("right half does not pair", null, engine.pairedRight("）"))
+        assertEquals("multi-char does not pair", null, engine.pairedRight("（）"))
+    }
+
+    @Test
+    fun pairedRightRespectsPreference() {
+        val (engine, _) = makeEngine(MockPrefs(punctuationPairing = false))
+        assertEquals("pairing off → no right half", null, engine.pairedRight("（"))
+    }
+
+    @Test
+    fun commaCommandUnknown() {
+        val (engine, mock) = makeEngine()
+        engine.handleLetter(",")
+        engine.handleLetter(",")
+        engine.handleLetter("q")
+        engine.handleLetter("q")
+        engine.handleSpace()
+        assertTrue("unknown ,, command toast", mock.toasts.last().contains("未知命令"))
+    }
+
+    @Test
+    fun modeSwitch() {
+        val (engine, mock) = makeEngine()
+        engine.handleLetter(",")
+        engine.handleLetter(",")
+        engine.handleLetter("s")
+        engine.handleSpace()
+        assertEquals(",,S switches to 簡中", InputEngine.InputMode.S, engine.inputMode)
+        assertEquals("mode toast", "簡中", mock.toasts.last())
+        engine.switchToMode("t")
+        assertEquals("switchToMode back to 繁中", InputEngine.InputMode.T, engine.inputMode)
+    }
+
+    @Test
+    fun setEnglishMode() {
+        val (engine, mock) = makeEngine()
+        assertFalse("初始為中文模式", engine.isEnglishMode)
+        engine.setEnglishMode(true)
+        assertTrue("setEnglishMode(true) 進入英文模式", engine.isEnglishMode)
+        assertTrue("還原模式不顯示 toast", mock.toasts.isEmpty())
+        engine.setEnglishMode(true)
+        assertTrue("重複設定為冪等", engine.isEnglishMode)
+        engine.setEnglishMode(false)
+        assertFalse("setEnglishMode(false) 回中文模式", engine.isEnglishMode)
+        engine.toggleEnglishMode()
+        assertTrue("toggle 後為英文", engine.isEnglishMode)
+        assertTrue("toggle 也不顯示 toast（工具列鍵已反映狀態）", mock.toasts.isEmpty())
+    }
+
+    @Test
+    fun testHideImpossibleKeysPreference() {
+        val prefs = MockPrefs()
+        assertFalse("hideImpossibleKeys defaults to false", prefs.hideImpossibleKeys)
+        prefs.hideImpossibleKeys = true
+        assertTrue("hideImpossibleKeys can be set to true", prefs.hideImpossibleKeys)
+    }
+
+    @Test
+    fun testValidNextKeysDuringComposing() {
+        val (engine, _) = makeEngine()
+        // 未組字時 validNextKeys 為 null
+        assertEquals("composing 為空時 validNextKeys 為 null", null, engine.validNextKeys())
+
+        // 打 "a"：fixture 內有 a (日), aa (昌), ab (明) → 下一個有效按鍵為 'a', 'b'
+        engine.handleLetter("a")
+        assertEquals("a 的下一按鍵為 a, b", setOf('a', 'b'), engine.validNextKeys())
+
+        // 再打 "b"："ab" 無法再延伸，validNextKeys 應為 emptySet()
+        engine.handleLetter("b")
+        assertEquals("ab 無法再延伸，validNextKeys 為 emptySet", emptySet<Char>(), engine.validNextKeys())
+
+        // 清空
+        engine.handleEscape()
+        assertEquals("Escape 後 composing 為空，validNextKeys 為 null", null, engine.validNextKeys())
+
+        // 切至英文模式：validNextKeys 應為 null
+        engine.setEnglishMode(true)
+        assertEquals("英文模式下 validNextKeys 為 null", null, engine.validNextKeys())
+    }
+
+    @Test
+    fun testValidNextKeysWithVRSF() {
+        val (engine, _) = makeEngine()
+        // hj 在 FIXTURE_CIN 中有 2 個候選 (手, 乎)
+        engine.handleLetter("h")
+        engine.handleLetter("j")
+        assertEquals(listOf("手", "乎"), engine.currentCandidates)
+        // hj 無可延伸的下一按鍵，但有第 2 個候選字，故 'v' (選第 2 候選) 應包含在 validNextKeys 中
+        assertEquals(setOf('v'), engine.validNextKeys())
+
+        // 測試 5 個候選字的情況
+        val customCin = """%gen_inp
+%ename Test5
+%cname 測試5
+%selkey 1234567890
+%chardef begin
+x 壹
+x 貳
+x 參
+x 肆
+x 伍
+%chardef end
+"""
+        val path = File(System.getProperty("java.io.tmpdir"), "ohmybias_test_vrsf_${UUID.randomUUID()}.cin")
+        path.writeText(customCin, Charsets.UTF_8)
+        val table = CINTable()
+        table.loadCin(path.path)
+        path.delete()
+
+        val engine5 = InputEngine(cinTable = table, prefs = MockPrefs())
+        engine5.handleLetter("x")
+        assertEquals(5, engine5.currentCandidates.size)
+        // 5 個候選字：v, r, s, f 可分別選擇第 2, 3, 4, 5 個候选字
+        assertEquals(setOf('v', 'r', 's', 'f'), engine5.validNextKeys())
+    }
+}
+
+class WikiCorpusTest {
+    init { TestEnv.touch() }
+
+    @Test
+    fun phrasesLoaded() {
+        val corpus = WikiCorpus.shared
+        assertEquals("phrases.bin loaded", 1, corpus.domainBinCount)
+        val after = corpus.suggestDomainTerms("日", 5)
+        assertTrue("single-char 日 has phrase suggestions", after.isNotEmpty())
+        assertTrue("single-char suggestions are remainders", after.all { !it.startsWith("日") })
+        val comp = corpus.phraseCompletions("明天", 3)
+        // 明天 可能無更長詞 — 只驗證回傳為餘字形式
+        assertTrue("completions are remainders", comp.all { !it.startsWith("明天") })
+        val wc = corpus.suggestWordCorpus("臺灣", 5)
+        assertTrue("臺灣 has word-corpus completions", wc.isNotEmpty())
+    }
+}
+
+class ZhuyinLookupTest {
+    init { TestEnv.touch() }
+
+    @Test
+    fun binaryLookups() {
+        val zl = ZhuyinLookup()
+        val ba = zl.charsForZhuyin("ㄅㄚ")
+        assertTrue("ㄅㄚ has homophones", ba.isNotEmpty())
+        assertTrue("ㄅㄚ contains 八", "八" in ba)
+        val sorted = zl.sortByFreq(ba)
+        assertEquals("freq sort keeps size", ba.size, sorted.size)
+        val readings = zl.lookup("日")
+        assertTrue("日 has readings with homophones", readings.isNotEmpty())
+        assertTrue("日 homophones exclude self", readings.all { "日" !in it.chars })
+        val ba1 = zl.charsForPinyin("ba1")
+        assertTrue("pinyin ba1 non-empty", ba1.isNotEmpty())
+        assertTrue("ba1 contains 八", "八" in ba1)
+    }
+}
+
+class SuggestionTest {
+    init { TestEnv.touch() }
+
+    @Test
+    fun suggestionEngineBasic() {
+        val se = SuggestionEngine(prefs = MockPrefs())
+        val s = se.suggest("日", "日")
+        assertTrue("suggestions after 日", s.isNotEmpty())
+        assertTrue("at most 10 suggestions", s.size <= 10)
+        val skip = se.suggest("的", "的")
+        assertTrue("skip char 的 yields no word suggestions", skip.isEmpty())
+    }
+
+    @Test
+    fun engineSuggestFlow() {
+        val (engine, mock) = makeEngine()
+        engine.handleLetter("a")   // 日
+        engine.handleSpace()
+        assertEquals("committed 日", "日", mock.commits.last())
+        assertTrue("engineDidSuggest fired after commit", mock.suggestions.isNotEmpty())
+        assertTrue("suggestions non-empty", mock.suggestions.last().isNotEmpty())
+    }
+
+    @Test
+    fun suggestDisabled() {
+        val prefs = MockPrefs(suggestEnabled = false)
+        val (engine, mock) = makeEngine(prefs)
+        engine.handleLetter("a")
+        engine.handleSpace()
+        assertTrue("no suggestions when disabled", mock.suggestions.isEmpty())
+    }
+}
