@@ -326,6 +326,9 @@ public class KeyboardView extends View {
 
     private void onDrawKey(@Nonnull final Key key, @Nonnull final Canvas canvas,
             @Nonnull final Paint paint) {
+        if (key.isHidden()) {
+            return;
+        }
         final int keyDrawX = key.getDrawX() + getPaddingLeft();
         final int keyDrawY = key.getY() + getPaddingTop();
         canvas.translate(keyDrawX, keyDrawY);

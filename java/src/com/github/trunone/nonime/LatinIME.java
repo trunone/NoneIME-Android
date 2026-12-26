@@ -85,6 +85,7 @@ import com.github.trunone.nonime.define.DebugFlags;
 import com.github.trunone.nonime.define.ProductionFlags;
 import com.github.trunone.nonime.inputlogic.InputLogic;
 import com.github.trunone.nonime.permissions.PermissionsManager;
+import com.github.trunone.nonime.permissions.PermissionsUtil;
 import com.github.trunone.nonime.personalization.PersonalizationHelper;
 import com.github.trunone.nonime.settings.Settings;
 import com.github.trunone.nonime.settings.SettingsActivity;
@@ -1320,8 +1321,18 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         showWindow(false /* showInput */);
     }
 
+    private boolean hasHardwareKeyboard() {
+        final Configuration conf = getResources().getConfiguration();
+        return conf.keyboard != Configuration.KEYBOARD_NOKEYS
+                && conf.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES;
+    }
+
     @Override
     public boolean onShowInputRequested(final int flags, final boolean configChange) {
+        if (hasHardwareKeyboard()) {
+            // Keep IME window active so physical-keyboard Shift / composing events reach us.
+            return true;
+        }
         if (isImeSuppressedByHardwareKeyboard()) {
             return true;
         }
@@ -1331,6 +1342,9 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     @Override
     public boolean onEvaluateInputViewShown() {
         if (mIsExecutingStartShowingInputView) {
+            return true;
+        }
+        if (hasHardwareKeyboard()) {
             return true;
         }
         return super.onEvaluateInputViewShown();
@@ -1410,6 +1424,11 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     // pressed.
     @Override
     public void showImportantNoticeContents() {
+        if (!PermissionsUtil.isPermissionDeclared(this, permission.READ_CONTACTS)) {
+            ImportantNoticeUtils.updateContactsNoticeShown(this /* context */);
+            setNeutralSuggestionStrip();
+            return;
+        }
         PermissionsManager.get(this).requestPermissions(
                 this /* PermissionsResultCallback */,
                 null /* activity */, permission.READ_CONTACTS);
@@ -2056,6 +2075,11 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     public boolean isChineseKeyboardMode() {
         return mNoneIme != null && mNoneIme.isActive();
+    }
+
+    public void setNoneImeValidNextKeys(final java.util.Set<Character> validNextKeys,
+            final boolean hideEnabled) {
+        mKeyboardSwitcher.setValidNextKeys(validNextKeys, hideEnabled);
     }
 
     boolean isCurrentSubtypeEnglish() {

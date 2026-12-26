@@ -52,7 +52,14 @@ public final class SpellCheckerSettingsFragment extends SubScreenFragment
 
         mLookupContactsPreference = (SwitchPreference) findPreference(
                 AndroidSpellCheckerService.PREF_USE_CONTACTS_KEY);
-        turnOffLookupContactsIfNoPermission();
+        if (!PermissionsUtil.isPermissionDeclared(getActivity(), Manifest.permission.READ_CONTACTS)) {
+            getPreferenceScreen().removePreference(mLookupContactsPreference);
+            mLookupContactsPreference = null;
+            getPreferenceManager().getSharedPreferences().edit()
+                    .putBoolean(AndroidSpellCheckerService.PREF_USE_CONTACTS_KEY, false).apply();
+        } else {
+            turnOffLookupContactsIfNoPermission();
+        }
     }
 
     @Override
@@ -82,7 +89,7 @@ public final class SpellCheckerSettingsFragment extends SubScreenFragment
     }
 
     private void turnOffLookupContactsIfNoPermission() {
-        if (!PermissionsUtil.checkAllPermissionsGranted(
+        if (mLookupContactsPreference != null && !PermissionsUtil.checkAllPermissionsGranted(
                 getActivity(), Manifest.permission.READ_CONTACTS)) {
             mLookupContactsPreference.setChecked(false);
         }

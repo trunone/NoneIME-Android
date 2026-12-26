@@ -102,7 +102,7 @@ object Prefs : IMEPreferences {
 
     /// 蝦米模式組字時隱藏不可能為下一個字根的按鍵
     override var hideImpossibleKeys: Boolean
-        get() = sp.getBoolean("hideImpossibleKeys", false)
+        get() = sp.getBoolean("hideImpossibleKeys", true)
         set(v) = sp.edit().putBoolean("hideImpossibleKeys", v).apply()
 
     /// 詞庫開關 — 極簡版僅萌典詞組，預設開啟

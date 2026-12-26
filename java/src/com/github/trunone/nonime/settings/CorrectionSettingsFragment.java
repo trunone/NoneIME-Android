@@ -73,7 +73,9 @@ public final class CorrectionSettingsFragment extends SubScreenFragment
         final Preference dictionaryLink = findPreference(Settings.PREF_CONFIGURE_DICTIONARIES_KEY);
         final Intent intent = dictionaryLink.getIntent();
         intent.setClassName(context.getPackageName(), DictionarySettingsActivity.class.getName());
-        final int number = pm.queryIntentActivities(intent, 0).size();
+        final int number = PermissionsUtil.isPermissionDeclared(
+                context, Manifest.permission.ACCESS_NETWORK_STATE)
+                ? pm.queryIntentActivities(intent, 0).size() : 0;
         if (0 >= number) {
             removePreference(Settings.PREF_CONFIGURE_DICTIONARIES_KEY);
         }
@@ -89,7 +91,14 @@ public final class CorrectionSettingsFragment extends SubScreenFragment
         }
 
         mUseContactsPreference = (SwitchPreference) findPreference(Settings.PREF_KEY_USE_CONTACTS_DICT);
-        turnOffUseContactsIfNoPermission();
+        if (!PermissionsUtil.isPermissionDeclared(context, Manifest.permission.READ_CONTACTS)) {
+            removePreference(Settings.PREF_KEY_USE_CONTACTS_DICT);
+            mUseContactsPreference = null;
+            getSharedPreferences().edit()
+                    .putBoolean(Settings.PREF_KEY_USE_CONTACTS_DICT, false).apply();
+        } else {
+            turnOffUseContactsIfNoPermission();
+        }
     }
 
     private void overwriteUserDictionaryPreference(final Preference userDictionaryPreference) {
@@ -144,7 +153,7 @@ public final class CorrectionSettingsFragment extends SubScreenFragment
     }
 
     private void turnOffUseContactsIfNoPermission() {
-        if (!PermissionsUtil.checkAllPermissionsGranted(
+        if (mUseContactsPreference != null && !PermissionsUtil.checkAllPermissionsGranted(
                 getActivity(), Manifest.permission.READ_CONTACTS)) {
             mUseContactsPreference.setChecked(false);
         }

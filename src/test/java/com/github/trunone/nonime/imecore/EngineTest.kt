@@ -258,6 +258,23 @@ class InputEngineTest {
     }
 
     @Test
+    fun validNextKeysForHiding() {
+        val (engine, _) = makeEngine()
+        engine.handleLetter("h")
+        assertEquals("h 後只可能接 j", setOf('j'), engine.validNextKeys())
+        engine.handleLetter("q")
+        engine.handleEscape()
+        // 無候選且無可能延伸：空集合，但按下空白後 pending clear 期間不隱藏按鍵
+        engine.handleLetter("q")
+        assertTrue("空集合代表全部隱藏", engine.validNextKeys() == emptySet<Char>())
+        engine.handleSpace()
+        assertTrue("空白待清除期間不限制下一鍵", engine.validNextKeys() == null)
+        engine.handleLetter("h")
+        assertEquals("新字母清掉舊組字", "h", engine.composing)
+        assertEquals("新組字重新限制下一鍵", setOf('j'), engine.validNextKeys())
+    }
+
+    @Test
     fun overflowAutoCommit() {
         // 預設關：已達上限（fixture 4 碼）後多打的字母忽略，組字與候選保留
         val (engine, mock) = makeEngine()

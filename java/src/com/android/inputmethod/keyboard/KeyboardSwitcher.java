@@ -62,6 +62,8 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
     private KeyboardState mState;
 
     private KeyboardLayoutSet mKeyboardLayoutSet;
+    private java.util.Set<Character> mValidNextKeys;
+    private boolean mHideImpossibleKeys;
     // TODO: The following {@link KeyboardTextsSet} should be in {@link KeyboardLayoutSet}.
     private final KeyboardTextsSet mKeyboardTextsSet = new KeyboardTextsSet();
 
@@ -164,6 +166,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         for (final Key key : newKeyboard.mShiftKeys) {
             key.setEnabled(!chineseMode);
         }
+        applyValidNextKeys(newKeyboard);
         keyboardView.setKeyboard(newKeyboard);
         mCurrentInputView.setKeyboardTopPadding(newKeyboard.mTopPadding);
         keyboardView.setKeyPreviewPopupEnabled(
@@ -186,6 +189,36 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
                 .hasMultipleEnabledIMEsOrSubtypes(true /* shouldIncludeAuxiliarySubtypes */);
         keyboardView.startDisplayLanguageOnSpacebar(subtypeChanged, languageOnSpacebarFormatType,
                 hasMultipleEnabledIMEsOrSubtypes);
+    }
+
+    /// Hide letter keys that cannot continue the current Chinese composing code.
+    public void setValidNextKeys(final java.util.Set<Character> validNextKeys,
+            final boolean hideEnabled) {
+        mValidNextKeys = validNextKeys;
+        mHideImpossibleKeys = hideEnabled;
+        final Keyboard keyboard = getKeyboard();
+        if (keyboard != null) {
+            applyValidNextKeys(keyboard);
+            if (mKeyboardView != null) {
+                mKeyboardView.invalidateAllKeys();
+            }
+        }
+    }
+
+    private void applyValidNextKeys(final Keyboard keyboard) {
+        final java.util.Set<Character> valid = mHideImpossibleKeys ? mValidNextKeys : null;
+        for (final Key key : keyboard.getSortedKeys()) {
+            final int code = key.getCode();
+            final char lower;
+            if (code >= 'a' && code <= 'z') {
+                lower = (char) code;
+            } else if (code >= 'A' && code <= 'Z') {
+                lower = (char) (code + ('a' - 'A'));
+            } else {
+                continue;
+            }
+            key.setHidden(valid != null && !valid.contains(Character.valueOf(lower)));
+        }
     }
 
     private static boolean isAlphabetElementId(final int elementId) {

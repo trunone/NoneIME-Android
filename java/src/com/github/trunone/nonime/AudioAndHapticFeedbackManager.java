@@ -16,7 +16,9 @@
 
 package com.github.trunone.nonime;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.media.AudioManager;
 import android.os.Vibrator;
 import android.view.HapticFeedbackConstants;
@@ -34,6 +36,7 @@ import com.github.trunone.nonime.settings.SettingsValues;
 public final class AudioAndHapticFeedbackManager {
     private AudioManager mAudioManager;
     private Vibrator mVibrator;
+    private boolean mHasVibratePermission;
 
     private SettingsValues mSettingsValues;
     private boolean mSoundOn;
@@ -56,6 +59,8 @@ public final class AudioAndHapticFeedbackManager {
     private void initInternal(final Context context) {
         mAudioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
         mVibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+        mHasVibratePermission = context.checkSelfPermission(Manifest.permission.VIBRATE)
+                == PackageManager.PERMISSION_GRANTED;
     }
 
     public void performHapticAndAudioFeedback(final int code,
@@ -68,8 +73,12 @@ public final class AudioAndHapticFeedbackManager {
         return mVibrator != null && mVibrator.hasVibrator();
     }
 
+    public boolean hasVibratePermission() {
+        return mHasVibratePermission;
+    }
+
     public void vibrate(final long milliseconds) {
-        if (mVibrator == null) {
+        if (mVibrator == null || !mHasVibratePermission) {
             return;
         }
         mVibrator.vibrate(milliseconds);
@@ -112,11 +121,12 @@ public final class AudioAndHapticFeedbackManager {
         if (!mSettingsValues.mVibrateOn) {
             return;
         }
-        if (mSettingsValues.mKeypressVibrationDuration >= 0) {
+        if (mHasVibratePermission && mSettingsValues.mKeypressVibrationDuration >= 0) {
             vibrate(mSettingsValues.mKeypressVibrationDuration);
             return;
         }
-        // Go ahead with the system default
+        // Go ahead with the system default. This path does not need the VIBRATE permission,
+        // which is intentionally not requested on Android 15 and newer.
         if (viewToPerformHapticFeedbackOn != null) {
             viewToPerformHapticFeedbackOn.performHapticFeedback(
                     HapticFeedbackConstants.KEYBOARD_TAP);

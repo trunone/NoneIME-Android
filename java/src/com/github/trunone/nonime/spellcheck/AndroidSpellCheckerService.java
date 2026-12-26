@@ -16,6 +16,7 @@
 
 package com.github.trunone.nonime.spellcheck;
 
+import android.Manifest;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.preference.PreferenceManager;
@@ -35,6 +36,7 @@ import com.github.trunone.nonime.R;
 import com.github.trunone.nonime.RichInputMethodSubtype;
 import com.github.trunone.nonime.SuggestedWords;
 import com.github.trunone.nonime.common.ComposedData;
+import com.github.trunone.nonime.permissions.PermissionsUtil;
 import com.github.trunone.nonime.settings.SettingsValuesForSuggestion;
 import com.github.trunone.nonime.utils.AdditionalSubtypeUtils;
 import com.github.trunone.nonime.utils.ScriptUtils;
@@ -127,7 +129,9 @@ public final class AndroidSpellCheckerService extends SpellCheckerService
     @Override
     public void onSharedPreferenceChanged(final SharedPreferences prefs, final String key) {
         if (!PREF_USE_CONTACTS_KEY.equals(key)) return;
-        final boolean useContactsDictionary = prefs.getBoolean(PREF_USE_CONTACTS_KEY, true);
+        final boolean useContactsDictionary = PermissionsUtil.isPermissionDeclared(
+                this, Manifest.permission.READ_CONTACTS)
+                && prefs.getBoolean(PREF_USE_CONTACTS_KEY, true);
         mDictionaryFacilitatorCache.setUseContactsDictionary(useContactsDictionary);
     }
 

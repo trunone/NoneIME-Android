@@ -24,6 +24,9 @@ class NoneImeController(private val latin: LatinIME) :
     private var forcedEnglishForField = false
     private var preeditActive = false
     private val infoToIndex = HashMap<com.github.trunone.nonime.SuggestedWords.SuggestedWordInfo, Int>()
+    private var lastValidNextKeys: Set<Char>? = null
+    private var lastHideImpossibleKeys = false
+    private var keyVisibilityApplied = false
 
     init {
         engine.delegate = this
@@ -72,6 +75,7 @@ class NoneImeController(private val latin: LatinIME) :
             preeditActive = false
             latin.setNeutralSuggestionStrip()
         }
+        syncKeyVisibility()
     }
 
     /// Stock subtype switched (English <-> Chinese) — sync engine mode and clear any preedit.
@@ -87,6 +91,7 @@ class NoneImeController(private val latin: LatinIME) :
             preeditActive = false
             latin.setNeutralSuggestionStrip()
         }
+        syncKeyVisibility()
     }
 
     fun onFinishInput() {
@@ -94,11 +99,18 @@ class NoneImeController(private val latin: LatinIME) :
         showingSuggestions = false
         infoToIndex.clear()
         preeditActive = false
+        syncKeyVisibility()
     }
 
     // MARK: - Soft keyboard input
 
     fun handleSoftCodeInput(codePoint: Int, isKeyRepeat: Boolean): Boolean {
+        val handled = handleSoftCodeInputInternal(codePoint)
+        syncKeyVisibility()
+        return handled
+    }
+
+    private fun handleSoftCodeInputInternal(codePoint: Int): Boolean {
         if (codePoint == Constants.CODE_LANGUAGE_SWITCH) {
             // Stock language-switch key: switch between the two stock subtypes so the stock
             // language indicator updates. No language chooser menu.
@@ -116,6 +128,12 @@ class NoneImeController(private val latin: LatinIME) :
     }
 
     fun handleSoftTextInput(rawText: String): Boolean {
+        val handled = handleSoftTextInputInternal(rawText)
+        syncKeyVisibility()
+        return handled
+    }
+
+    private fun handleSoftTextInputInternal(rawText: String): Boolean {
         if (!isActive()) return false
         if (rawText.isEmpty()) return true
         if (rawText == " ") {
@@ -359,11 +377,18 @@ class NoneImeController(private val latin: LatinIME) :
         if (engine.composing.isNotEmpty()) engine.handleEscape()
         if (showingSuggestions) clearSuggestions()
         latin.toggleNoneImeSubtype()
+        syncKeyVisibility()
     }
 
     // MARK: - Physical keyboard
 
     fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val handled = onKeyDownInternal(keyCode, event)
+        syncKeyVisibility()
+        return handled
+    }
+
+    private fun onKeyDownInternal(keyCode: Int, event: KeyEvent): Boolean {
         if (latin.currentInputConnection == null) return false
         if (hwKeys.onKeyDown(keyCode, event)) return true
         if (keyCode == KeyEvent.KEYCODE_BACK) {
@@ -379,7 +404,11 @@ class NoneImeController(private val latin: LatinIME) :
         return false
     }
 
-    fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = hwKeys.onKeyUp(keyCode, event)
+    fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        val handled = hwKeys.onKeyUp(keyCode, event)
+        syncKeyVisibility()
+        return handled
+    }
 
     // MARK: - HardwareKeyHandler.Host
 
@@ -388,6 +417,19 @@ class NoneImeController(private val latin: LatinIME) :
         engine.clearCandidates()
         infoToIndex.clear()
         if (isActive()) refreshStrip() else latin.setNeutralSuggestionStrip()
+        syncKeyVisibility()
+    }
+
+    private fun syncKeyVisibility() {
+        val hideEnabled = Prefs.hideImpossibleKeys
+        val valid = if (hideEnabled) engine.validNextKeys() else null
+        if (keyVisibilityApplied && lastHideImpossibleKeys == hideEnabled &&
+            lastValidNextKeys == valid
+        ) return
+        keyVisibilityApplied = true
+        lastHideImpossibleKeys = hideEnabled
+        lastValidNextKeys = valid
+        latin.setNoneImeValidNextKeys(valid?.toHashSet(), hideEnabled)
     }
 
     override fun commitText(text: String) {
@@ -452,6 +494,7 @@ class NoneImeController(private val latin: LatinIME) :
             preeditActive = true
         }
         refreshStrip()
+        syncKeyVisibility()
     }
 
     override fun engineDidUpdateCandidates(candidates: List<String>) {
@@ -460,9 +503,11 @@ class NoneImeController(private val latin: LatinIME) :
                 showingSuggestions = false
                 refreshStrip()
             }
+            syncKeyVisibility()
             return
         }
         refreshStrip()
+        syncKeyVisibility()
     }
 
     override fun engineDidCommit(text: String) {
@@ -475,6 +520,7 @@ class NoneImeController(private val latin: LatinIME) :
     override fun engineDidClearComposing() {
         clearPreedit()
         refreshStrip()
+        syncKeyVisibility()
     }
 
     override fun engineDidShowToast(text: String) {
@@ -492,6 +538,7 @@ class NoneImeController(private val latin: LatinIME) :
         showingSuggestions = true
         engine.setCandidates(suggestions)
         refreshStrip()
+        syncKeyVisibility()
     }
 
     override fun engineDidPasteText(text: String) = commitRaw(text)

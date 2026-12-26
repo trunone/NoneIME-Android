@@ -83,9 +83,6 @@ public final class SystemBroadcastReceiver extends BroadcastReceiver {
             removeOldDownloads(context);
             // b/21797386
             // downloadLatestDictionaries(context);
-        } else if (Intent.ACTION_BOOT_COMPLETED.equals(intentAction)) {
-            Log.i(TAG, "Boot has been completed");
-            toggleAppIcon(context);
         } else if (Intent.ACTION_LOCALE_CHANGED.equals(intentAction)) {
             Log.i(TAG, "System locale changed");
             KeyboardLayoutSet.onSystemLocaleChanged();

@@ -206,6 +206,7 @@ public class Key implements Comparable<Key> {
     private boolean mPressed;
     /** Key is enabled and responds on press */
     private boolean mEnabled = true;
+    private boolean mHidden = false;
 
     /**
      * Constructor for a key on <code>MoreKeyKeyboard</code>, on <code>MoreSuggestions</code>,
@@ -907,11 +908,19 @@ public class Key implements Comparable<Key> {
     }
 
     public final boolean isEnabled() {
-        return mEnabled;
+        return mEnabled && !mHidden;
     }
 
     public void setEnabled(final boolean enabled) {
         mEnabled = enabled;
+    }
+
+    public final boolean isHidden() {
+        return mHidden;
+    }
+
+    public void setHidden(final boolean hidden) {
+        mHidden = hidden;
     }
 
     @Nonnull

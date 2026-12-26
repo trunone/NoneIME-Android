@@ -16,6 +16,7 @@
 
 package com.github.trunone.nonime.settings;
 
+import android.Manifest;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
@@ -28,6 +29,7 @@ import android.view.inputmethod.EditorInfo;
 import com.android.inputmethod.compat.AppWorkaroundsUtils;
 import com.github.trunone.nonime.InputAttributes;
 import com.github.trunone.nonime.R;
+import com.github.trunone.nonime.permissions.PermissionsUtil;
 import com.github.trunone.nonime.RichInputMethodManager;
 import com.github.trunone.nonime.utils.AsyncResultHolder;
 import com.github.trunone.nonime.utils.ResourceUtils;
@@ -145,7 +147,9 @@ public class SettingsValues {
                 : true /* forcibly */;
         mShowsLanguageSwitchKey = Settings.ENABLE_SHOW_LANGUAGE_SWITCH_KEY_SETTINGS
                 ? Settings.readShowsLanguageSwitchKey(prefs) : true /* forcibly */;
-        mUseContactsDict = prefs.getBoolean(Settings.PREF_KEY_USE_CONTACTS_DICT, true);
+        mUseContactsDict = PermissionsUtil.isPermissionDeclared(
+                context, Manifest.permission.READ_CONTACTS)
+                && prefs.getBoolean(Settings.PREF_KEY_USE_CONTACTS_DICT, true);
         mUsePersonalizedDicts = prefs.getBoolean(Settings.PREF_KEY_USE_PERSONALIZED_DICTS, true);
         mUseDoubleSpacePeriod = prefs.getBoolean(Settings.PREF_KEY_USE_DOUBLE_SPACE_PERIOD, true)
                 && inputAttributes.mIsGeneralTextInput;

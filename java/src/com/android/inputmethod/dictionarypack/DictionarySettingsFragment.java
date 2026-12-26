@@ -224,8 +224,13 @@ public final class DictionarySettingsFragment extends PreferenceFragment
     public void updateCycleCompleted() {}
 
     void refreshNetworkState() {
-        NetworkInfo info = mConnectivityManager.getActiveNetworkInfo();
-        boolean isConnected = null == info ? false : info.isConnected();
+        boolean isConnected = false;
+        try {
+            NetworkInfo info = mConnectivityManager.getActiveNetworkInfo();
+            isConnected = null != info && info.isConnected();
+        } catch (SecurityException e) {
+            Log.w(TAG, "Unable to query network state", e);
+        }
         if (null != mUpdateNowMenu) mUpdateNowMenu.setEnabled(isConnected);
     }
 

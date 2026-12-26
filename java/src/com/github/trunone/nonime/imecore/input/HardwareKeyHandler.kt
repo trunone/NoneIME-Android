@@ -46,7 +46,6 @@ class HardwareKeyHandler(private val host: Host) {
             '0' to "ㄢ", 'p' to "ㄣ", ';' to "ㄤ", '/' to "ㄥ", '-' to "ㄦ",
         )
         val zhuyinTones: Map<Char, String> = mapOf('6' to "ˊ", '3' to "ˇ", '4' to "ˋ", '7' to "˙")
-        private const val SHIFT_TAP_MS = 300
     }
 
     /// 數字鍵 → 候選索引：畫面上標的是 1 起算（0 = 第 10 個），與候選列／氣泡的前綴一致；
@@ -80,8 +79,10 @@ class HardwareKeyHandler(private val host: Host) {
 
     fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_SHIFT_LEFT || keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT) {
-            pendingShiftToggle = event.repeatCount == 0 &&
-                !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+            if (event.repeatCount == 0) {
+                pendingShiftToggle = !event.isCtrlPressed && !event.isAltPressed &&
+                    !event.isMetaPressed
+            }
             return false
         }
         pendingShiftToggle = false  // Shift 期間按了別的鍵 → 不是單按
@@ -214,7 +215,8 @@ class HardwareKeyHandler(private val host: Host) {
 
     fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_SHIFT_LEFT || keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT) {
-            if (pendingShiftToggle && event.eventTime - event.downTime < SHIFT_TAP_MS) host.toggleLanguage()
+            // 單按實體 Shift（期間沒按其他鍵）→ 切換中／英；不再限制按壓時間長短
+            if (pendingShiftToggle) host.toggleLanguage()
             pendingShiftToggle = false
             return false
         }

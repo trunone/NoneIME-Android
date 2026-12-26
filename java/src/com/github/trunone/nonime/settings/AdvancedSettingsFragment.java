@@ -23,6 +23,7 @@ import android.media.AudioManager;
 import android.os.Bundle;
 import android.preference.ListPreference;
 import android.preference.Preference;
+import android.preference.TwoStatePreference;
 
 import com.github.trunone.nonime.AudioAndHapticFeedbackManager;
 import com.github.trunone.nonime.R;
@@ -56,11 +57,21 @@ public final class AdvancedSettingsFragment extends SubScreenFragment {
 
         final SharedPreferences prefs = getPreferenceManager().getSharedPreferences();
 
+        // The default depends on whether this app is installed in the system image, so it cannot
+        // be expressed by android:defaultValue in XML alone.
+        final TwoStatePreference showAppIconPreference =
+                (TwoStatePreference) findPreference(Settings.PREF_SHOW_SETUP_WIZARD_ICON);
+        if (showAppIconPreference != null) {
+            showAppIconPreference.setChecked(
+                    Settings.readShowSetupWizardIcon(prefs, context));
+        }
+
         if (!Settings.isInternal(prefs)) {
             removePreference(Settings.SCREEN_DEBUG);
         }
 
-        if (!AudioAndHapticFeedbackManager.getInstance().hasVibrator()) {
+        if (!AudioAndHapticFeedbackManager.getInstance().hasVibrator()
+                || !AudioAndHapticFeedbackManager.getInstance().hasVibratePermission()) {
             removePreference(Settings.PREF_VIBRATION_DURATION_SETTINGS);
         }
 

@@ -18,6 +18,7 @@ package com.github.trunone.nonime.permissions;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import androidx.annotation.NonNull;
@@ -71,6 +72,28 @@ public class PermissionsUtil {
             }
         }
         return true;
+    }
+
+    /**
+     * Returns true if the permission is requested by this package on the current OS version.
+     */
+    public static boolean isPermissionDeclared(Context context, String permission) {
+        final PackageInfo packageInfo;
+        try {
+            packageInfo = context.getPackageManager().getPackageInfo(
+                    context.getPackageName(), PackageManager.GET_PERMISSIONS);
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+        if (packageInfo.requestedPermissions == null) {
+            return false;
+        }
+        for (String requestedPermission : packageInfo.requestedPermissions) {
+            if (permission.equals(requestedPermission)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
