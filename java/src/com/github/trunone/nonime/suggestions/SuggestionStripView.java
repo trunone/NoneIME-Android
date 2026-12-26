@@ -197,11 +197,17 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
     }
 
     public void setSuggestions(final SuggestedWords suggestedWords, final boolean isRtlLanguage) {
+        setSuggestions(suggestedWords, isRtlLanguage, false /* allowUnrecognizedTypedWord */);
+    }
+
+    public void setSuggestions(final SuggestedWords suggestedWords, final boolean isRtlLanguage,
+            final boolean allowUnrecognizedTypedWord) {
         clear();
         mStripVisibilityGroup.setLayoutDirection(isRtlLanguage);
         mSuggestedWords = suggestedWords;
         mStartIndexOfMoreSuggestions = mLayoutHelper.layoutAndReturnStartIndexOfMoreSuggestions(
-                getContext(), mSuggestedWords, mSuggestionsStrip, this);
+                getContext(), mSuggestedWords, mSuggestionsStrip, this,
+                allowUnrecognizedTypedWord);
         mStripVisibilityGroup.showSuggestionsStrip();
     }
 

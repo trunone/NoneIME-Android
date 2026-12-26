@@ -232,14 +232,37 @@ final class SuggestionStripLayoutHelper {
      *         Negative integer if the word of the index shouldn't be shown on the suggestion strip.
      */
     private int getPositionInSuggestionStrip(final int indexInSuggestedWords,
-            final SuggestedWords suggestedWords) {
+            final SuggestedWords suggestedWords, final boolean showUnrecognizedTypedWord) {
         final SettingsValues settingsValues = Settings.getInstance().getCurrent();
-        final boolean shouldOmitTypedWord = shouldOmitTypedWord(suggestedWords.mInputStyle,
-                settingsValues.mGestureFloatingPreviewTextEnabled,
-                settingsValues.mShouldShowLxxSuggestionUi);
+        final boolean shouldOmitTypedWord = !showUnrecognizedTypedWord
+                && shouldOmitTypedWord(suggestedWords.mInputStyle,
+                        settingsValues.mGestureFloatingPreviewTextEnabled,
+                        settingsValues.mShouldShowLxxSuggestionUi);
         return getPositionInSuggestionStrip(indexInSuggestedWords, suggestedWords.mWillAutoCorrect,
                 settingsValues.mShouldShowLxxSuggestionUi && shouldOmitTypedWord,
                 mCenterPositionInStrip, mTypedWordPositionWhenAutocorrect);
+    }
+
+    /**
+     * In stock/English typing mode the LXX layout hides the typed word while composing. When the
+     * dictionary did not recognize the typed word (no suggestion equals it), keep it selectable so
+     * the user can explicitly choose the current word instead of a suggestion or auto-correction.
+     */
+    @UsedForTesting
+    static boolean shouldShowUnrecognizedTypedWord(final SuggestedWords suggestedWords) {
+        if (suggestedWords.mInputStyle != SuggestedWords.INPUT_STYLE_TYPING) {
+            return false;
+        }
+        final SuggestedWordInfo typedWordInfo = suggestedWords.getTypedWordInfo();
+        if (typedWordInfo == null || TextUtils.isEmpty(typedWordInfo.mWord)) {
+            return false;
+        }
+        for (int i = 1; i < suggestedWords.size(); i++) {
+            if (typedWordInfo.mWord.equals(suggestedWords.getInfo(i).mWord)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @UsedForTesting
@@ -349,15 +372,29 @@ final class SuggestionStripLayoutHelper {
             final SuggestedWords suggestedWords,
             final ViewGroup stripView,
             final ViewGroup placerView) {
+        return layoutAndReturnStartIndexOfMoreSuggestions(
+                context, suggestedWords, stripView, placerView, false);
+    }
+
+    public int layoutAndReturnStartIndexOfMoreSuggestions(
+            final Context context,
+            final SuggestedWords suggestedWords,
+            final ViewGroup stripView,
+            final ViewGroup placerView,
+            final boolean allowUnrecognizedTypedWord) {
         if (suggestedWords.isPunctuationSuggestions()) {
             return layoutPunctuationsAndReturnStartIndexOfMoreSuggestions(
                     (PunctuationSuggestions)suggestedWords, stripView);
         }
 
-        final int wordCountToShow = suggestedWords.getWordCountToShow(
-                Settings.getInstance().getCurrent().mShouldShowLxxSuggestionUi);
+        final boolean showUnrecognizedTypedWord = allowUnrecognizedTypedWord
+                && shouldShowUnrecognizedTypedWord(suggestedWords);
+        final int wordCountToShow = showUnrecognizedTypedWord
+                ? suggestedWords.size()
+                : suggestedWords.getWordCountToShow(
+                        Settings.getInstance().getCurrent().mShouldShowLxxSuggestionUi);
         final int startIndexOfMoreSuggestions = setupWordViewsAndReturnStartIndexOfMoreSuggestions(
-                suggestedWords, mSuggestionsCountInStrip);
+                suggestedWords, mSuggestionsCountInStrip, showUnrecognizedTypedWord);
         final TextView centerWordView = mWordViews.get(mCenterPositionInStrip);
         final int stripWidth = stripView.getWidth();
         final int centerWidth = getSuggestionWidth(mCenterPositionInStrip, stripWidth);
@@ -483,7 +520,8 @@ final class SuggestionStripLayoutHelper {
     }
 
     private int setupWordViewsAndReturnStartIndexOfMoreSuggestions(
-            final SuggestedWords suggestedWords, final int maxSuggestionInStrip) {
+            final SuggestedWords suggestedWords, final int maxSuggestionInStrip,
+            final boolean showUnrecognizedTypedWord) {
         // Clear all suggestions first
         for (int positionInStrip = 0; positionInStrip < maxSuggestionInStrip; ++positionInStrip) {
             final TextView wordView = mWordViews.get(positionInStrip);
@@ -499,7 +537,8 @@ final class SuggestionStripLayoutHelper {
         for (indexInSuggestedWords = 0; indexInSuggestedWords < suggestedWords.size()
                 && count < maxSuggestionInStrip; indexInSuggestedWords++) {
             final int positionInStrip =
-                    getPositionInSuggestionStrip(indexInSuggestedWords, suggestedWords);
+                    getPositionInSuggestionStrip(indexInSuggestedWords, suggestedWords,
+                            showUnrecognizedTypedWord);
             if (positionInStrip < 0) {
                 continue;
             }
