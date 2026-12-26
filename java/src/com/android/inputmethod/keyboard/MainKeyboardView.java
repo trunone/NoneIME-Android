@@ -819,7 +819,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
                 // Language chooser (IME picker) removed in NoneIME.
             }
         } else if (code == Constants.CODE_LANGUAGE_SWITCH) {
-            // Long-press language chooser removed in NoneIME.
+            drawKeyPopupHint(key, canvas, paint, params);
         }
     }
 

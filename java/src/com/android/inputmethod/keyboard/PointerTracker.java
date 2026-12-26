@@ -1032,9 +1032,17 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
             return;
         }
         final int code = key.getCode();
-        if (code == Constants.CODE_SPACE || code == Constants.CODE_LANGUAGE_SWITCH) {
-            // NoneIME: language chooser (IME picker) removed — only English and Chinese,
-            // and the language-switch key toggles directly instead of opening a chooser.
+        if (code == Constants.CODE_LANGUAGE_SWITCH) {
+            // Long pressing the globe key opens the system IME picker. Cancel key tracking so
+            // releasing the key does not also toggle the subtype.
+            if (sListener.onCustomRequest(Constants.CUSTOM_CODE_SHOW_INPUT_METHOD_PICKER)) {
+                cancelKeyTracking();
+                sListener.onReleaseKey(code, false /* withSliding */);
+            }
+            return;
+        }
+        if (code == Constants.CODE_SPACE) {
+            // NoneIME keeps the existing spacebar long-press behavior.
             return;
         }
 
