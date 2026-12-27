@@ -230,6 +230,8 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         private static final int ARG1_SHOW_GESTURE_FLOATING_PREVIEW_TEXT = 2;
         private static final int ARG2_UNUSED = 0;
         private static final int ARG1_TRUE = 1;
+        private static final int ARG1_RESUME_NORMAL = 0;
+        private static final int ARG1_RESUME_AFTER_EDITOR_UPDATE = 1;
 
         private int mDelayInMillisecondsToUpdateSuggestions;
         private int mDelayInMillisecondsToUpdateShiftState;
@@ -277,6 +279,13 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
                 }
                 break;
             case MSG_RESUME_SUGGESTIONS:
+                if (msg.arg1 == ARG1_RESUME_AFTER_EDITOR_UPDATE) {
+                    latinIme.mInputLogic.tryRestartSuggestionsAfterEditorUpdate(
+                            latinIme.mSettings.getCurrent(),
+                            switcher.getCurrentKeyboardScriptId(),
+                            (InputLogic.PendingSuggestionsRestart)msg.obj);
+                    break;
+                }
                 latinIme.mInputLogic.restartSuggestionsOnWordTouchedByCursor(
                         latinIme.mSettings.getCurrent(), false /* forStartInput */,
                         latinIme.mKeyboardSwitcher.getCurrentKeyboardScriptId());
@@ -333,7 +342,8 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         }
 
         private void postResumeSuggestionsInternal(final boolean shouldDelay,
-                final boolean forStartInput) {
+                final boolean forStartInput, final int resumeMode,
+                final InputLogic.PendingSuggestionsRestart request) {
             final LatinIME latinIme = getOwnerInstance();
             if (latinIme == null) {
                 return;
@@ -341,24 +351,43 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             if (!latinIme.mSettings.getCurrent().isSuggestionsEnabledPerUserSettings()) {
                 return;
             }
-            removeMessages(MSG_RESUME_SUGGESTIONS);
-            removeMessages(MSG_RESUME_SUGGESTIONS_FOR_START_INPUT);
+            if (resumeMode == ARG1_RESUME_NORMAL) {
+                cancelResumeSuggestions();
+            }
             final int message = forStartInput ? MSG_RESUME_SUGGESTIONS_FOR_START_INPUT
                     : MSG_RESUME_SUGGESTIONS;
             if (shouldDelay) {
-                sendMessageDelayed(obtainMessage(message),
+                sendMessageDelayed(obtainMessage(message, resumeMode, ARG2_UNUSED, request),
                         mDelayInMillisecondsToUpdateSuggestions);
             } else {
-                sendMessage(obtainMessage(message));
+                sendMessage(obtainMessage(message, resumeMode, ARG2_UNUSED, request));
             }
         }
 
         public void postResumeSuggestions(final boolean shouldDelay) {
-            postResumeSuggestionsInternal(shouldDelay, false /* forStartInput */);
+            postResumeSuggestionsInternal(shouldDelay, false /* forStartInput */,
+                    ARG1_RESUME_NORMAL, null);
+        }
+
+        public void postResumeSuggestionsAfterEditorUpdate(
+                final InputLogic.PendingSuggestionsRestart request) {
+            postResumeSuggestionsInternal(true /* shouldDelay */, false /* forStartInput */,
+                    ARG1_RESUME_AFTER_EDITOR_UPDATE, request);
+        }
+
+        public void cancelResumeSuggestionsAfterEditorUpdate(
+                final InputLogic.PendingSuggestionsRestart request) {
+            removeMessages(MSG_RESUME_SUGGESTIONS, request);
         }
 
         public void postResumeSuggestionsForStartInput(final boolean shouldDelay) {
-            postResumeSuggestionsInternal(shouldDelay, true /* forStartInput */);
+            postResumeSuggestionsInternal(shouldDelay, true /* forStartInput */,
+                    ARG1_RESUME_NORMAL, null);
+        }
+
+        public void cancelResumeSuggestions() {
+            removeMessages(MSG_RESUME_SUGGESTIONS);
+            removeMessages(MSG_RESUME_SUGGESTIONS_FOR_START_INPUT);
         }
 
         public void postResetCaches(final boolean tryResumeSuggestions, final int remainingTries) {
@@ -1144,6 +1173,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     private void cleanupInternalStateForFinishInput() {
         // Remove pending messages related to update suggestions
         mHandler.cancelUpdateSuggestionStrip();
+        mHandler.cancelResumeSuggestions();
         // Should do the following in onFinishInputInternal but until JB MR2 it's not called :(
         mInputLogic.finishInput();
     }
@@ -1174,7 +1204,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         final SettingsValues settingsValues = mSettings.getCurrent();
         if (isInputViewShown()
                 && mInputLogic.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd,
-                        settingsValues)) {
+                        settingsValues, mKeyboardSwitcher.getCurrentKeyboardScriptId())) {
             mKeyboardSwitcher.requestUpdatingShiftState(getCurrentAutoCapsState(),
                     getCurrentRecapitalizeState());
         }
