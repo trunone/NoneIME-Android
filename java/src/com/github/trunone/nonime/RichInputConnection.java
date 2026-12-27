@@ -306,8 +306,10 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         // TODO: the following is exceedingly error-prone. Right now when the cursor is in the
         // middle of the composing word mComposingText only holds the part of the composing text
         // that is before the cursor, so this actually works, but it's terribly confusing. Fix this.
-        mExpectedSelStart += text.length() - mComposingText.length();
-        mExpectedSelEnd = mExpectedSelStart;
+        if (INVALID_CURSOR_POSITION != mExpectedSelStart) {
+            mExpectedSelStart += text.length() - mComposingText.length();
+            mExpectedSelEnd = mExpectedSelStart;
+        }
         mComposingText.setLength(0);
         if (isConnected()) {
             mTempObjectForCommitText.clear();
@@ -485,14 +487,16 @@ public final class RichInputConnection implements PrivateCommandPerformer {
                     + remainingChars, 0);
             mCommittedTextBeforeComposingText.setLength(len);
         }
-        if (mExpectedSelStart > beforeLength) {
-            mExpectedSelStart -= beforeLength;
-            mExpectedSelEnd -= beforeLength;
-        } else {
-            // There are fewer characters before the cursor in the buffer than we are being asked to
-            // delete. Only delete what is there, and update the end with the amount deleted.
-            mExpectedSelEnd -= mExpectedSelStart;
-            mExpectedSelStart = 0;
+        if (INVALID_CURSOR_POSITION != mExpectedSelStart) {
+            if (mExpectedSelStart > beforeLength) {
+                mExpectedSelStart -= beforeLength;
+                mExpectedSelEnd -= beforeLength;
+            } else {
+                // There are fewer characters before the cursor than we are being asked to
+                // delete. Only delete what is there, and update the end with the amount deleted.
+                mExpectedSelEnd -= mExpectedSelStart;
+                mExpectedSelStart = 0;
+            }
         }
         if (isConnected()) {
             mIC.deleteSurroundingText(beforeLength, 0);
@@ -520,8 +524,10 @@ public final class RichInputConnection implements PrivateCommandPerformer {
             switch (keyEvent.getKeyCode()) {
             case KeyEvent.KEYCODE_ENTER:
                 mCommittedTextBeforeComposingText.append("\n");
-                mExpectedSelStart += 1;
-                mExpectedSelEnd = mExpectedSelStart;
+                if (INVALID_CURSOR_POSITION != mExpectedSelStart) {
+                    mExpectedSelStart += 1;
+                    mExpectedSelEnd = mExpectedSelStart;
+                }
                 break;
             case KeyEvent.KEYCODE_DEL:
                 if (0 == mComposingText.length()) {
@@ -542,15 +548,19 @@ public final class RichInputConnection implements PrivateCommandPerformer {
             case KeyEvent.KEYCODE_UNKNOWN:
                 if (null != keyEvent.getCharacters()) {
                     mCommittedTextBeforeComposingText.append(keyEvent.getCharacters());
-                    mExpectedSelStart += keyEvent.getCharacters().length();
-                    mExpectedSelEnd = mExpectedSelStart;
+                    if (INVALID_CURSOR_POSITION != mExpectedSelStart) {
+                        mExpectedSelStart += keyEvent.getCharacters().length();
+                        mExpectedSelEnd = mExpectedSelStart;
+                    }
                 }
                 break;
             default:
                 final String text = StringUtils.newSingleCodePointString(keyEvent.getUnicodeChar());
                 mCommittedTextBeforeComposingText.append(text);
-                mExpectedSelStart += text.length();
-                mExpectedSelEnd = mExpectedSelStart;
+                if (INVALID_CURSOR_POSITION != mExpectedSelStart) {
+                    mExpectedSelStart += text.length();
+                    mExpectedSelEnd = mExpectedSelStart;
+                }
                 break;
             }
         }
@@ -562,9 +572,16 @@ public final class RichInputConnection implements PrivateCommandPerformer {
     public void setComposingRegion(final int start, final int end) {
         if (DEBUG_BATCH_NESTING) checkBatchEdit();
         if (DEBUG_PREVIOUS_TEXT) checkConsistencyForDebug();
-        final CharSequence textBeforeCursor =
-                getTextBeforeCursor(Constants.EDITOR_CONTENTS_CACHE_SIZE + (end - start), 0);
+        final int cachedLength =
+                mCommittedTextBeforeComposingText.length() + mComposingText.length();
+        // Keep the optimistic cache when it covers the composing region before the cursor.
+        // A larger editor read may disagree with edits that we have already sent.
+        final CharSequence textBeforeCursor = INVALID_CURSOR_POSITION != mExpectedSelStart
+                && cachedLength >= mExpectedSelStart - start
+                ? getTextBeforeCursor(cachedLength, 0)
+                : getTextBeforeCursor(Constants.EDITOR_CONTENTS_CACHE_SIZE + (end - start), 0);
         mCommittedTextBeforeComposingText.setLength(0);
+        mComposingText.setLength(0);
         if (!TextUtils.isEmpty(textBeforeCursor)) {
             // The cursor is not necessarily at the end of the composing text, but we have its
             // position in mExpectedSelStart and mExpectedSelEnd. In this case we want the start
@@ -585,8 +602,10 @@ public final class RichInputConnection implements PrivateCommandPerformer {
     public void setComposingText(final CharSequence text, final int newCursorPosition) {
         if (DEBUG_BATCH_NESTING) checkBatchEdit();
         if (DEBUG_PREVIOUS_TEXT) checkConsistencyForDebug();
-        mExpectedSelStart += text.length() - mComposingText.length();
-        mExpectedSelEnd = mExpectedSelStart;
+        if (INVALID_CURSOR_POSITION != mExpectedSelStart) {
+            mExpectedSelStart += text.length() - mComposingText.length();
+            mExpectedSelEnd = mExpectedSelStart;
+        }
         mComposingText.setLength(0);
         mComposingText.append(text);
         // TODO: support values of newCursorPosition != 1. At this time, this is never called with
@@ -643,8 +662,10 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         // text should never be null, but just in case, it's better to insert nothing than to crash
         if (null == text) text = "";
         mCommittedTextBeforeComposingText.append(text);
-        mExpectedSelStart += text.length() - mComposingText.length();
-        mExpectedSelEnd = mExpectedSelStart;
+        if (INVALID_CURSOR_POSITION != mExpectedSelStart) {
+            mExpectedSelStart += text.length() - mComposingText.length();
+            mExpectedSelEnd = mExpectedSelStart;
+        }
         mComposingText.setLength(0);
         if (isConnected()) {
             mIC.commitCompletion(completionInfo);
@@ -729,6 +750,25 @@ public final class RichInputConnection implements PrivateCommandPerformer {
             --startIndexInBefore;
             if (Character.isSupplementaryCodePoint(codePoint)) {
                 --startIndexInBefore;
+            }
+        }
+
+        // Validate the editor's text against our optimistic cache. Jetpack Compose fields can
+        // briefly still return pre-delete text after an asynchronous KEYCODE_DEL; setting a
+        // composing region from that stale state makes the next backspace remove the preceding
+        // space. Decline recorrection until the editor has caught up.
+        if (INVALID_CURSOR_POSITION != mExpectedSelStart) {
+            final int cachedLength =
+                    mCommittedTextBeforeComposingText.length() + mComposingText.length();
+            final int overlapLength = Math.min(before.length(), cachedLength);
+            final CharSequence editorTail = overlapLength > 0
+                    ? getTextBeforeCursor(overlapLength, 0) : "";
+            if (before.length() > mExpectedSelStart
+                    || before.length() - startIndexInBefore > cachedLength
+                    || editorTail == null || editorTail.length() < overlapLength
+                    || !TextUtils.regionMatches(before, before.length() - overlapLength,
+                            editorTail, 0, overlapLength)) {
+                return null;
             }
         }
 

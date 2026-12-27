@@ -1094,6 +1094,8 @@ public final class InputLogic {
 
             // No cancelling of commit/double space/swap: we have a regular backspace.
             // We should backspace one char and restart suggestion if at the end of a word.
+            final boolean isLikelyComposeTextField = isLikelyComposeTextField(
+                    getCurrentInputEditorInfo());
             if (mConnection.hasSelection()) {
                 // If there is a selection, remove it.
                 // We also need to unlearn the selected text.
@@ -1110,8 +1112,6 @@ public final class InputLogic {
                 mConnection.deleteTextBeforeCursor(numCharsDeleted);
                 StatsUtils.onBackspaceSelectedText(numCharsDeleted);
             } else {
-                final boolean isLikelyComposeTextField = isLikelyComposeTextField(
-                        getCurrentInputEditorInfo());
                 // There is no selection, just delete one character.
                 if (inputTransaction.mSettingsValues.isBeforeJellyBean()
                         || inputTransaction.mSettingsValues.mInputAttributes.isTypeNull()
@@ -1167,8 +1167,15 @@ public final class InputLogic {
                             .mCurrentLanguageHasSpaces
                     && !mConnection.isCursorFollowedByWordCharacter(
                             inputTransaction.mSettingsValues.mSpacingAndPunctuations)) {
-                restartSuggestionsOnWordTouchedByCursor(inputTransaction.mSettingsValues,
-                        false /* forStartInput */, currentKeyboardScriptId);
+                if (isLikelyComposeTextField) {
+                    // Compose processes KEYCODE_DEL asynchronously. Give it time to update its
+                    // text before restarting suggestions; getWordRangeAtCursor() also rejects
+                    // stale editor text so no composing region is built from pre-delete state.
+                    mLatinIME.mHandler.postResumeSuggestions(true /* shouldDelay */);
+                } else {
+                    restartSuggestionsOnWordTouchedByCursor(inputTransaction.mSettingsValues,
+                            false /* forStartInput */, currentKeyboardScriptId);
+                }
             }
         }
     }
