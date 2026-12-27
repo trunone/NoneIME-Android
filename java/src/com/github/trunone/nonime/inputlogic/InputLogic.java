@@ -18,6 +18,7 @@ package com.github.trunone.nonime.inputlogic;
 
 import android.graphics.Color;
 import android.os.SystemClock;
+import android.text.InputType;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -26,6 +27,7 @@ import android.text.style.SuggestionSpan;
 import android.util.Log;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.inputmethod.CorrectionInfo;
 import android.view.inputmethod.EditorInfo;
 
@@ -1108,14 +1110,20 @@ public final class InputLogic {
                 mConnection.deleteTextBeforeCursor(numCharsDeleted);
                 StatsUtils.onBackspaceSelectedText(numCharsDeleted);
             } else {
+                final boolean isLikelyComposeTextField = isLikelyComposeTextField(
+                        getCurrentInputEditorInfo());
                 // There is no selection, just delete one character.
                 if (inputTransaction.mSettingsValues.isBeforeJellyBean()
                         || inputTransaction.mSettingsValues.mInputAttributes.isTypeNull()
                         || Constants.NOT_A_CURSOR_POSITION
-                                == mConnection.getExpectedSelectionEnd()) {
+                                == mConnection.getExpectedSelectionEnd()
+                        || isLikelyComposeTextField) {
                     // There are three possible reasons to send a key event: either the field has
                     // type TYPE_NULL, in which case the keyboard should send events, or we are
                     // running in backward compatibility mode, or we don't know the cursor position.
+                    // We also use this path for Jetpack Compose TextFields: they can return stale
+                    // text after deleteSurroundingText, which makes backspace swallow the space
+                    // before the previous word. Sending a key event avoids that Compose bug.
                     // Before Jelly bean, the keyboard would simulate a hardware keyboard event on
                     // pressing enter or delete. This is bad for many reasons (there are race
                     // conditions with commits) but some applications are relying on this behavior
@@ -2325,5 +2333,34 @@ public final class InputLogic {
     // never need to know this.
     public int getComposingLength() {
         return mWordComposer.size();
+    }
+
+    /**
+     * Heuristic to detect a Jetpack Compose TextField, which has a stale-text bug after
+     * deleteSurroundingText during backspace. Filter out Views, WebViews, websites and rich text
+     * editors so only Compose-like fields fall back to sending a KEYCODE_DEL key event.
+     */
+    private boolean isLikelyComposeTextField(final EditorInfo editorInfo) {
+        if (editorInfo == null) {
+            return false;
+        }
+        // Compose uses View.NO_ID for fieldId and null for fieldName. Disconnected fields and
+        // custom engines use the uninitialized value 0, so exclude them as well.
+        if (editorInfo.fieldId != View.NO_ID || editorInfo.fieldName != null) {
+            return false;
+        }
+        final int variation = editorInfo.inputType & InputType.TYPE_MASK_VARIATION;
+        if (variation == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT
+                || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+                || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) {
+            return false;
+        }
+        if (editorInfo.contentMimeTypes != null && editorInfo.contentMimeTypes.length != 0) {
+            return false;
+        }
+        if (DebugFlags.DEBUG_ENABLED) {
+            Log.d(TAG, "isLikelyComposeTextField: true (Package: " + editorInfo.packageName + ")");
+        }
+        return true;
     }
 }
