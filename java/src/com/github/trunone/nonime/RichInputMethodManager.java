@@ -93,6 +93,7 @@ public class RichInputMethodManager {
 
     private void initInternal(final Context context) {
         if (isInitialized()) {
+            ensureAllSubtypesExplicitlyEnabled();
             return;
         }
         mImmWrapper = new InputMethodManagerCompatWrapper(context);
@@ -108,6 +109,36 @@ public class RichInputMethodManager {
 
         // Initialize the current input method subtype and the shortcut IME.
         refreshSubtypeCaches();
+        ensureAllSubtypesExplicitlyEnabled();
+    }
+
+    /**
+     * Android 14+ lets an IME explicitly enable its own subtypes. Without this, NoneIME has no
+     * explicit enabled subtypes, and the implicit fallback picks only the subtype marked
+     * overridesImplicitlyEnabledSubtype. That makes the system IME picker unable to show English
+     * as selected because en_US is missing from the system's enabled subtype list.
+     */
+    public void ensureAllSubtypesExplicitlyEnabled() {
+        checkInitialized();
+        if (Build.VERSION.SDK_INT < 34) {
+            return;
+        }
+        final InputMethodInfo imi = getInputMethodInfoOfThisIme();
+        if (imi == null || imi.getSubtypeCount() == 0) {
+            return;
+        }
+        final int subtypeCount = imi.getSubtypeCount();
+        final int[] subtypeHashCodes = new int[subtypeCount];
+        for (int i = 0; i < subtypeCount; i++) {
+            subtypeHashCodes[i] = imi.getSubtypeAt(i).hashCode();
+        }
+        try {
+            mImmWrapper.mImm.setExplicitlyEnabledInputMethodSubtypes(
+                    imi.getId(), subtypeHashCodes);
+            refreshSubtypeCaches();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Failed to explicitly enable NoneIME subtypes", e);
+        }
     }
 
     public InputMethodSubtype[] getAdditionalSubtypes() {
