@@ -191,6 +191,10 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
                                 }
                                 loadSettings();
                                 mKeyboardSwitcher.refreshCandidatesOnlyMode();
+                                updateSoftInputWindowLayoutParameters();
+                                if (mInputView != null) {
+                                    mInputView.requestLayout();
+                                }
                             }
                         });
                     }
@@ -886,6 +890,9 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
                 mKeyboardSwitcher.refreshCandidatesOnlyMode();
             }
         }
+        if (mInputView != null) {
+            updateSoftInputWindowLayoutParameters();
+        }
     }
 
     @Override
@@ -1183,6 +1190,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             mNoneIme.onStartInputView(editorInfo);
         }
         switcher.refreshCandidatesOnlyMode();
+        updateSoftInputWindowLayoutParameters();
 
         if (TRACE) Debug.startMethodTracing("/data/trace/latinime");
     }
@@ -1362,7 +1370,44 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         final int inputHeight = mInputView.getHeight();
         final boolean candidatesOnly = mKeyboardSwitcher.isCandidatesBarOnlyActive()
                 && !mKeyboardSwitcher.isShowingEmojiPalettes();
-        if (!candidatesOnly && isImeSuppressedByHardwareKeyboard()
+        final int suggestionsHeight = (!mKeyboardSwitcher.isShowingEmojiPalettes()
+                && mSuggestionStripView.getVisibility() == View.VISIBLE)
+                ? mSuggestionStripView.getHeight() : 0;
+        if (candidatesOnly) {
+            final boolean stripVisible = suggestionsHeight > 0;
+            // When the IME window is wrapped to the strip, insets are relative to that small
+            // window. The fallback covers the frame before the window layout change applies.
+            final boolean wrappedWindow = inputHeight <= suggestionsHeight + 1;
+            if (wrappedWindow) {
+                if (stripVisible) {
+                    outInsets.contentTopInsets = 0;
+                    outInsets.visibleTopInsets = 0;
+                    outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
+                    outInsets.touchableRegion.set(
+                            0, 0, mInputView.getWidth(), inputHeight);
+                } else {
+                    outInsets.contentTopInsets = inputHeight;
+                    outInsets.visibleTopInsets = inputHeight;
+                    outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
+                    outInsets.touchableRegion.setEmpty();
+                }
+            } else if (!stripVisible) {
+                outInsets.contentTopInsets = inputHeight;
+                outInsets.visibleTopInsets = inputHeight;
+                outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
+                outInsets.touchableRegion.setEmpty();
+            } else {
+                final int visibleTopY = inputHeight - suggestionsHeight;
+                outInsets.contentTopInsets = visibleTopY;
+                outInsets.visibleTopInsets = visibleTopY;
+                outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
+                outInsets.touchableRegion.set(
+                        0, visibleTopY, mInputView.getWidth(), inputHeight);
+            }
+            mInsetsUpdater.setInsets(outInsets);
+            return;
+        }
+        if (isImeSuppressedByHardwareKeyboard()
                 && !visibleKeyboardView.isShown()) {
             // If there is a hardware keyboard and a visible software keyboard view has been hidden,
             // no visual element will be shown on the screen.
@@ -1371,18 +1416,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             mInsetsUpdater.setInsets(outInsets);
             return;
         }
-        final int suggestionsHeight = (!mKeyboardSwitcher.isShowingEmojiPalettes()
-                && mSuggestionStripView.getVisibility() == View.VISIBLE)
-                ? mSuggestionStripView.getHeight() : 0;
-        if (candidatesOnly && suggestionsHeight == 0) {
-            // No candidate strip to show; keep the same hidden-window insets.
-            outInsets.contentTopInsets = inputHeight;
-            outInsets.visibleTopInsets = inputHeight;
-            mInsetsUpdater.setInsets(outInsets);
-            return;
-        }
-        final int keyboardHeight = candidatesOnly ? 0 : visibleKeyboardView.getHeight();
-        final int visibleTopY = inputHeight - keyboardHeight - suggestionsHeight;
+        final int visibleTopY = inputHeight - visibleKeyboardView.getHeight() - suggestionsHeight;
         mSuggestionStripView.setMoreSuggestionsHeight(visibleTopY);
         // Need to set expanded touchable region only if a keyboard view is being shown.
         if (visibleKeyboardView.isShown()) {
@@ -1392,11 +1426,6 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             final int touchBottom = inputHeight;
             outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
             outInsets.touchableRegion.set(touchLeft, touchTop, touchRight, touchBottom);
-        } else if (candidatesOnly) {
-            // Only the suggestion/candidate strip is interactive.
-            outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
-            outInsets.touchableRegion.set(0, inputHeight - suggestionsHeight,
-                    mInputView.getWidth(), inputHeight);
         }
         outInsets.contentTopInsets = visibleTopY;
         outInsets.visibleTopInsets = visibleTopY;
@@ -1485,10 +1514,24 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
     }
 
     private void updateSoftInputWindowLayoutParameters() {
-        // Override layout parameters to expand {@link SoftInputWindow} to the entire screen.
-        // See {@link InputMethodService#setinputView(View)} and
+        // See {@link InputMethodService#setInputView(View)} and
         // {@link SoftInputWindow#updateWidthHeight(WindowManager.LayoutParams)}.
         final Window window = getWindow().getWindow();
+        final boolean candidatesOnly = isCandidatesBarOnlyMode();
+        if (candidatesOnly) {
+            // Candidate-bar-only mode is a small overlay window the height of the suggestion
+            // strip. This lets the system reserve exactly that space above the app's bottom
+            // instead of drawing a strip over a full-height window.
+            ViewLayoutUtils.updateLayoutHeightOf(window, LayoutParams.WRAP_CONTENT);
+            if (mInputView != null) {
+                final View inputArea = window.findViewById(android.R.id.inputArea);
+                ViewLayoutUtils.updateLayoutHeightOf(inputArea, LayoutParams.WRAP_CONTENT);
+                ViewLayoutUtils.updateLayoutGravityOf(inputArea, Gravity.BOTTOM);
+                ViewLayoutUtils.updateLayoutHeightOf(mInputView, LayoutParams.WRAP_CONTENT);
+            }
+            return;
+        }
+        // Override layout parameters to expand {@link SoftInputWindow} to the entire screen.
         ViewLayoutUtils.updateLayoutHeightOf(window, LayoutParams.MATCH_PARENT);
         // This method may be called before {@link #setInputView(View)}.
         if (mInputView != null) {

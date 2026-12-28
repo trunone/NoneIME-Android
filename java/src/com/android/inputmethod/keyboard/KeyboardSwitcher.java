@@ -441,6 +441,10 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
     }
 
     public void onToggleKeyboard(@Nonnull final KeyboardSwitchState toggleState) {
+        if (mLatinIME.isCandidatesBarOnlyMode()) {
+            // Candidate-bar-only mode has no software keyboard or emoji panel to toggle.
+            return;
+        }
         KeyboardSwitchState currentState = getKeyboardSwitchState();
         Log.w(TAG, "onToggleKeyboard() : Current = " + currentState + " : Toggle = " + toggleState);
         if (currentState == toggleState) {
