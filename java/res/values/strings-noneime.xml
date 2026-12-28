@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="subtype_zh_TW">Chinese (Taiwan)</string>
+    <string name="keyboard_theme_auto">Auto (System)</string>
+    <string name="prefs_hardware_keyboard_candidates_only">Show only candidate bar with hardware keyboard</string>
+    <string name="prefs_hardware_keyboard_candidates_only_summary">Hide the on-screen keyboard when a hardware keyboard is connected and keep the suggestion bar visible</string>
 </resources>

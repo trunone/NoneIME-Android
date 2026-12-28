@@ -446,7 +446,7 @@ class NoneImeController(private val latin: LatinIME) :
 
     // MARK: - Candidate strip
 
-    private fun refreshStrip() {
+    fun refreshStrip() {
         if (!isActive()) return
         val strip = latin.getSuggestionStripViewForController() ?: return
         strip.updateVisibility(true, latin.isFullscreenMode)

@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="subtype_zh_TW">中文（台灣）</string>
+    <string name="keyboard_theme_auto">自動（跟隨系統）</string>
+    <string name="prefs_hardware_keyboard_candidates_only">連接實體鍵盤時只顯示候選字列</string>
+    <string name="prefs_hardware_keyboard_candidates_only_summary">連接實體鍵盤時隱藏螢幕鍵盤，只保留候選字／建議列</string>
 </resources>

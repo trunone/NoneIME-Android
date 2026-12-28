@@ -18,6 +18,7 @@ package com.android.inputmethod.keyboard;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Build.VERSION_CODES;
 import android.preference.PreferenceManager;
@@ -41,6 +42,7 @@ public final class KeyboardTheme implements Comparable<KeyboardTheme> {
     public static final int THEME_ID_KLP = 2;
     public static final int THEME_ID_LXX_LIGHT = 3;
     public static final int THEME_ID_LXX_DARK = 4;
+    public static final int THEME_ID_AUTO = -1;
     public static final int DEFAULT_THEME_ID = THEME_ID_KLP;
 
     private static KeyboardTheme[] AVAILABLE_KEYBOARD_THEMES;
@@ -169,7 +171,24 @@ public final class KeyboardTheme implements Comparable<KeyboardTheme> {
     public static KeyboardTheme getKeyboardTheme(final Context context) {
         final SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         final KeyboardTheme[] availableThemeArray = getAvailableThemeArray(context);
-        return getKeyboardTheme(prefs, BuildCompatUtils.EFFECTIVE_SDK_INT, availableThemeArray);
+        final boolean nightMode = isSystemNightMode(context);
+        return getKeyboardTheme(prefs, BuildCompatUtils.EFFECTIVE_SDK_INT, availableThemeArray,
+                nightMode);
+    }
+
+    /**
+     * Returns the theme option selected by the user, including {@link #THEME_ID_AUTO}.
+     * If no valid preference has been saved yet, {@link #THEME_ID_AUTO} is returned.
+     */
+    public static int getSelectedThemeId(final Context context) {
+        final SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        final KeyboardTheme[] availableThemeArray = getAvailableThemeArray(context);
+        return getSelectedThemeId(prefs, BuildCompatUtils.EFFECTIVE_SDK_INT, availableThemeArray);
+    }
+
+    public static boolean isSystemNightMode(final Context context) {
+        return (context.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
     /* package private for testing */
@@ -192,24 +211,67 @@ public final class KeyboardTheme implements Comparable<KeyboardTheme> {
     }
 
     /* package private for testing */
-    static KeyboardTheme getKeyboardTheme(final SharedPreferences prefs, final int sdkVersion,
+    static int getSelectedThemeId(final SharedPreferences prefs, final int sdkVersion,
             final KeyboardTheme[] availableThemeArray) {
         final String lxxThemeIdString = prefs.getString(LXX_KEYBOARD_THEME_KEY, null);
-        if (lxxThemeIdString == null) {
-            return getDefaultKeyboardTheme(prefs, sdkVersion, availableThemeArray);
+        if (lxxThemeIdString != null) {
+            try {
+                final int themeId = Integer.parseInt(lxxThemeIdString);
+                if (themeId == THEME_ID_AUTO) {
+                    return THEME_ID_AUTO;
+                }
+                if (searchKeyboardThemeById(themeId, availableThemeArray) != null) {
+                    return themeId;
+                }
+                Log.w(TAG, "Unknown keyboard theme in LXX preference: " + lxxThemeIdString);
+            } catch (final NumberFormatException e) {
+                Log.w(TAG, "Illegal keyboard theme in LXX preference: " + lxxThemeIdString, e);
+            }
+            // Remove preference that contains unknown or illegal theme id.
+            prefs.edit().remove(LXX_KEYBOARD_THEME_KEY).apply();
         }
-        try {
-            final int themeId = Integer.parseInt(lxxThemeIdString);
-            final KeyboardTheme theme = searchKeyboardThemeById(themeId, availableThemeArray);
+        final String klpThemeIdString = prefs.getString(KLP_KEYBOARD_THEME_KEY, null);
+        if (klpThemeIdString != null) {
+            if (sdkVersion <= VERSION_CODES.KITKAT) {
+                try {
+                    final int themeId = Integer.parseInt(klpThemeIdString);
+                    if (searchKeyboardThemeById(themeId, availableThemeArray) != null) {
+                        return themeId;
+                    }
+                    Log.w(TAG, "Unknown keyboard theme in KLP preference: " + klpThemeIdString);
+                } catch (final NumberFormatException e) {
+                    Log.w(TAG, "Illegal keyboard theme in KLP preference: " + klpThemeIdString, e);
+                }
+            }
+            prefs.edit().remove(KLP_KEYBOARD_THEME_KEY).apply();
+        }
+        return THEME_ID_AUTO;
+    }
+
+    /* package private for testing */
+    static KeyboardTheme getKeyboardTheme(final SharedPreferences prefs, final int sdkVersion,
+            final KeyboardTheme[] availableThemeArray) {
+        return getKeyboardTheme(prefs, sdkVersion, availableThemeArray, false /* nightMode */);
+    }
+
+    /* package private for testing */
+    static KeyboardTheme getKeyboardTheme(final SharedPreferences prefs, final int sdkVersion,
+            final KeyboardTheme[] availableThemeArray, final boolean nightMode) {
+        final int selectedThemeId = getSelectedThemeId(prefs, sdkVersion, availableThemeArray);
+        if (selectedThemeId == THEME_ID_AUTO) {
+            final int resolvedThemeId = nightMode ? THEME_ID_LXX_DARK : THEME_ID_LXX_LIGHT;
+            final KeyboardTheme theme = searchKeyboardThemeById(
+                    resolvedThemeId, availableThemeArray);
             if (theme != null) {
                 return theme;
             }
-            Log.w(TAG, "Unknown keyboard theme in LXX preference: " + lxxThemeIdString);
-        } catch (final NumberFormatException e) {
-            Log.w(TAG, "Illegal keyboard theme in LXX preference: " + lxxThemeIdString, e);
+        } else {
+            final KeyboardTheme theme = searchKeyboardThemeById(
+                    selectedThemeId, availableThemeArray);
+            if (theme != null) {
+                return theme;
+            }
         }
-        // Remove preference that contains unknown or illegal theme id.
-        prefs.edit().remove(LXX_KEYBOARD_THEME_KEY).apply();
         return getDefaultKeyboardTheme(prefs, sdkVersion, availableThemeArray);
     }
 }

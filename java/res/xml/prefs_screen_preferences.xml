@@ -50,4 +50,10 @@
         android:title="@string/voice_input"
         android:defaultValue="true"
         android:persistent="true" />
+    <CheckBoxPreference
+        android:key="pref_hardware_keyboard_candidates_only"
+        android:title="@string/prefs_hardware_keyboard_candidates_only"
+        android:summary="@string/prefs_hardware_keyboard_candidates_only_summary"
+        android:defaultValue="true"
+        android:persistent="true" />
 </PreferenceScreen>

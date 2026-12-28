@@ -29,6 +29,7 @@ import android.content.DialogInterface;
 import android.content.DialogInterface.OnClickListener;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Color;
@@ -174,6 +175,27 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     // Used for re-initialize keyboard layout after onConfigurationChange.
     @Nullable private Context mDisplayContext;
+    private int mLastNightMode;
+
+    private final SharedPreferences.OnSharedPreferenceChangeListener mPreferenceChangeListener =
+            new SharedPreferences.OnSharedPreferenceChangeListener() {
+                @Override
+                public void onSharedPreferenceChanged(final SharedPreferences prefs,
+                        final String key) {
+                    if (Settings.PREF_HARDWARE_KEYBOARD_CANDIDATES_ONLY.equals(key)) {
+                        mHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (mKeyboardSwitcher == null) {
+                                    return;
+                                }
+                                loadSettings();
+                                mKeyboardSwitcher.refreshCandidatesOnlyMode();
+                            }
+                        });
+                    }
+                }
+            };
 
     // Object for reacting to adding/removing a dictionary pack.
     private final BroadcastReceiver mDictionaryPackInstallReceiver =
@@ -637,10 +659,14 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         mStatsUtilsManager.onCreate(this /* context */, mDictionaryFacilitator);
         final WindowManager wm = getSystemService(WindowManager.class);
         mDisplayContext = getDisplayContext();
+        mLastNightMode = mDisplayContext.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK;
         KeyboardSwitcher.init(this);
         super.onCreate();
 
         mHandler.onCreate();
+        PreferenceManager.getDefaultSharedPreferences(this)
+                .registerOnSharedPreferenceChangeListener(mPreferenceChangeListener);
 
         // TODO: Resolve mutual dependencies of {@link #loadSettings()} and
         // {@link #resetDictionaryFacilitatorIfNecessary()}.
@@ -790,6 +816,8 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     @Override
     public void onDestroy() {
+        PreferenceManager.getDefaultSharedPreferences(this)
+                .unregisterOnSharedPreferenceChangeListener(mPreferenceChangeListener);
         mDictionaryFacilitator.closeDictionaries();
         mSettings.onDestroy();
         unregisterReceiver(mHideSoftInputReceiver);
@@ -816,16 +844,20 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
 
     @Override
     public void onConfigurationChanged(final Configuration conf) {
+        final int newNightMode = conf.uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        final boolean nightModeChanged = newNightMode != mLastNightMode;
+        mLastNightMode = newNightMode;
+        mDisplayContext = getDisplayContext();
         SettingsValues settingsValues = mSettings.getCurrent();
         if (settingsValues.mDisplayOrientation != conf.orientation) {
             mHandler.startOrientationChanging();
             mInputLogic.onOrientationChange(mSettings.getCurrent());
         }
-        if (settingsValues.mHasHardwareKeyboard != Settings.readHasHardwareKeyboard(conf)) {
+        final boolean hardwareKeyboardChanged =
+                settingsValues.mHasHardwareKeyboard != Settings.readHasHardwareKeyboard(conf);
+        if (hardwareKeyboardChanged) {
             // If the state of having a hardware keyboard changed, then we want to reload the
             // settings to adjust for that.
-            // TODO: we should probably do this unconditionally here, rather than only when we
-            // have a change in hardware keyboard configuration.
             loadSettings();
             settingsValues = mSettings.getCurrent();
             if (isImeSuppressedByHardwareKeyboard()) {
@@ -838,6 +870,22 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             }
         }
         super.onConfigurationChanged(conf);
+        if (isInputViewShown()) {
+            mDisplayContext = getDisplayContext();
+            boolean themeRecreated = false;
+            if (nightModeChanged) {
+                themeRecreated = mKeyboardSwitcher.updateKeyboardTheme(mDisplayContext);
+            }
+            if (themeRecreated) {
+                loadKeyboard();
+                setNeutralSuggestionStrip();
+                if (mNoneIme != null) {
+                    mNoneIme.refreshStrip();
+                }
+            } else if (hardwareKeyboardChanged) {
+                mKeyboardSwitcher.refreshCandidatesOnlyMode();
+            }
+        }
     }
 
     @Override
@@ -968,7 +1016,9 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         mGestureConsumer = GestureConsumer.NULL_GESTURE_CONSUMER;
         mRichImm.refreshSubtypeCaches();
         final KeyboardSwitcher switcher = mKeyboardSwitcher;
-        switcher.updateKeyboardTheme(mDisplayContext);
+        final boolean themeRecreated = switcher.updateKeyboardTheme(mDisplayContext);
+        mLastNightMode = mDisplayContext.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK;
         final MainKeyboardView mainKeyboardView = switcher.getMainKeyboardView();
         // If we are starting input in a different text field from before, we'll have to reload
         // settings, so currentSettingsValues can't be final.
@@ -1079,11 +1129,11 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             needToCallLoadKeyboardLater = false;
         }
 
-        if (isDifferentTextField ||
+        if (isDifferentTextField || themeRecreated ||
                 !currentSettingsValues.hasSameOrientation(getResources().getConfiguration())) {
             loadSettings();
         }
-        if (isDifferentTextField) {
+        if (isDifferentTextField || themeRecreated) {
             mainKeyboardView.closing();
             currentSettingsValues = mSettings.getCurrent();
 
@@ -1132,6 +1182,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         if (mNoneIme != null) {
             mNoneIme.onStartInputView(editorInfo);
         }
+        switcher.refreshCandidatesOnlyMode();
 
         if (TRACE) Debug.startMethodTracing("/data/trace/latinime");
     }
@@ -1309,7 +1360,10 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             return;
         }
         final int inputHeight = mInputView.getHeight();
-        if (isImeSuppressedByHardwareKeyboard() && !visibleKeyboardView.isShown()) {
+        final boolean candidatesOnly = mKeyboardSwitcher.isCandidatesBarOnlyActive()
+                && !mKeyboardSwitcher.isShowingEmojiPalettes();
+        if (!candidatesOnly && isImeSuppressedByHardwareKeyboard()
+                && !visibleKeyboardView.isShown()) {
             // If there is a hardware keyboard and a visible software keyboard view has been hidden,
             // no visual element will be shown on the screen.
             outInsets.contentTopInsets = inputHeight;
@@ -1320,7 +1374,15 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         final int suggestionsHeight = (!mKeyboardSwitcher.isShowingEmojiPalettes()
                 && mSuggestionStripView.getVisibility() == View.VISIBLE)
                 ? mSuggestionStripView.getHeight() : 0;
-        final int visibleTopY = inputHeight - visibleKeyboardView.getHeight() - suggestionsHeight;
+        if (candidatesOnly && suggestionsHeight == 0) {
+            // No candidate strip to show; keep the same hidden-window insets.
+            outInsets.contentTopInsets = inputHeight;
+            outInsets.visibleTopInsets = inputHeight;
+            mInsetsUpdater.setInsets(outInsets);
+            return;
+        }
+        final int keyboardHeight = candidatesOnly ? 0 : visibleKeyboardView.getHeight();
+        final int visibleTopY = inputHeight - keyboardHeight - suggestionsHeight;
         mSuggestionStripView.setMoreSuggestionsHeight(visibleTopY);
         // Need to set expanded touchable region only if a keyboard view is being shown.
         if (visibleKeyboardView.isShown()) {
@@ -1330,6 +1392,11 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
             final int touchBottom = inputHeight;
             outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
             outInsets.touchableRegion.set(touchLeft, touchTop, touchRight, touchBottom);
+        } else if (candidatesOnly) {
+            // Only the suggestion/candidate strip is interactive.
+            outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
+            outInsets.touchableRegion.set(0, inputHeight - suggestionsHeight,
+                    mInputView.getWidth(), inputHeight);
         }
         outInsets.contentTopInsets = visibleTopY;
         outInsets.visibleTopInsets = visibleTopY;
@@ -1355,6 +1422,17 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         final Configuration conf = getResources().getConfiguration();
         return conf.keyboard != Configuration.KEYBOARD_NOKEYS
                 && conf.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES;
+    }
+
+    /**
+     * Whether a hardware keyboard is connected and the user chose to show only the candidate
+     * strip instead of the full on-screen keyboard.
+     */
+    public boolean isCandidatesBarOnlyMode() {
+        final SettingsValues settingsValues = mSettings.getCurrent();
+        return settingsValues != null
+                && settingsValues.mHardwareKeyboardCandidatesOnly
+                && hasHardwareKeyboard();
     }
 
     @Override

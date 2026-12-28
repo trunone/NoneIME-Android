@@ -69,6 +69,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
 
     private KeyboardTheme mKeyboardTheme;
     private Context mThemeContext;
+    private boolean mCandidatesOnlyActive;
 
     private static final KeyboardSwitcher sInstance = new KeyboardSwitcher();
 
@@ -92,13 +93,20 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
                 InputMethodServiceCompatUtils.enableHardwareAcceleration(mLatinIME);
     }
 
-    public void updateKeyboardTheme(@NonNull Context displayContext) {
+    /**
+     * Updates the keyboard theme and recreates the input view if it changed.
+     *
+     * @return whether the input view was recreated and needs its keyboard loaded again.
+     */
+    public boolean updateKeyboardTheme(@NonNull Context displayContext) {
         final boolean themeUpdated = updateKeyboardThemeAndContextThemeWrapper(
                 displayContext, KeyboardTheme.getKeyboardTheme(displayContext /* context */));
         if (themeUpdated && mKeyboardView != null) {
             mLatinIME.setInputView(
                     onCreateInputView(displayContext, mIsHardwareAcceleratedDrawingEnabled));
+            return true;
         }
+        return false;
     }
 
     private boolean updateKeyboardThemeAndContextThemeWrapper(final Context context,
@@ -330,15 +338,59 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
     private void setMainKeyboardFrame(
             @Nonnull final SettingsValues settingsValues,
             @Nonnull final KeyboardSwitchState toggleState) {
-        final int visibility =  isImeSuppressedByHardwareKeyboard(settingsValues, toggleState)
+        final boolean imeSuppressed = isImeSuppressedByHardwareKeyboard(settingsValues, toggleState);
+        final boolean candidatesOnly = !imeSuppressed && mLatinIME.isCandidatesBarOnlyMode();
+        mCandidatesOnlyActive = candidatesOnly;
+        final int frameVisibility = imeSuppressed ? View.GONE : View.VISIBLE;
+        final int keyboardVisibility = (imeSuppressed || candidatesOnly)
                 ? View.GONE : View.VISIBLE;
-        mKeyboardView.setVisibility(visibility);
-        // The visibility of {@link #mKeyboardView} must be aligned with {@link #MainKeyboardFrame}.
+        mKeyboardView.setVisibility(keyboardVisibility);
+        // The visibility of {@link #mKeyboardView} must be aligned with {@link #MainKeyboardFrame},
+        // except in candidate-bar-only mode where the frame stays visible for the suggestion strip.
         // @see #getVisibleKeyboardView() and
         // @see LatinIME#onComputeInset(android.inputmethodservice.InputMethodService.Insets)
-        mMainKeyboardFrame.setVisibility(visibility);
+        mMainKeyboardFrame.setVisibility(frameVisibility);
         mEmojiPalettesView.setVisibility(View.GONE);
         mEmojiPalettesView.stopEmojiPalettes();
+    }
+
+    public boolean isCandidatesBarOnlyActive() {
+        return mCandidatesOnlyActive;
+    }
+
+    /**
+     * Re-applies the hardware-keyboard candidate-bar-only visibility without reloading the layout.
+     * Used when the preference or hardware keyboard attachment changes while the view exists.
+     */
+    public void refreshCandidatesOnlyMode() {
+        if (mKeyboardView == null || mMainKeyboardFrame == null || mEmojiPalettesView == null) {
+            mCandidatesOnlyActive = false;
+            return;
+        }
+        final boolean candidatesOnly = mLatinIME.isCandidatesBarOnlyMode();
+        if (candidatesOnly == mCandidatesOnlyActive) {
+            if (candidatesOnly) {
+                mKeyboardView.setVisibility(View.GONE);
+                mMainKeyboardFrame.setVisibility(View.VISIBLE);
+                mEmojiPalettesView.setVisibility(View.GONE);
+            }
+            return;
+        }
+        final boolean wasCandidatesOnly = mCandidatesOnlyActive;
+        mCandidatesOnlyActive = candidatesOnly;
+        if (candidatesOnly) {
+            mKeyboardView.setVisibility(View.GONE);
+            mMainKeyboardFrame.setVisibility(View.VISIBLE);
+            mEmojiPalettesView.setVisibility(View.GONE);
+            mEmojiPalettesView.stopEmojiPalettes();
+        } else if (wasCandidatesOnly && !isShowingEmojiPalettes()) {
+            mMainKeyboardFrame.setVisibility(View.VISIBLE);
+            mKeyboardView.setVisibility(View.VISIBLE);
+        }
+        if (mCurrentInputView != null) {
+            mCurrentInputView.requestLayout();
+            mCurrentInputView.invalidate();
+        }
     }
 
     // Implements {@link KeyboardState.SwitchActions}.
@@ -376,7 +428,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         boolean hidden = !isShowingEmojiPalettes()
                 && (mKeyboardLayoutSet == null
                 || mKeyboardView == null
-                || !mKeyboardView.isShown());
+                || (!mKeyboardView.isShown() && !mCandidatesOnlyActive));
         KeyboardSwitchState state;
         if (hidden) {
             return KeyboardSwitchState.HIDDEN;
@@ -513,6 +565,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         if (mKeyboardView != null) {
             mKeyboardView.closing();
         }
+        mCandidatesOnlyActive = false;
 
         updateKeyboardThemeAndContextThemeWrapper(
                 displayContext, KeyboardTheme.getKeyboardTheme(displayContext /* context */));
