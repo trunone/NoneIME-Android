@@ -51,7 +51,6 @@ class NoneImeApp : Application() {
         }
         if (allOk) {
             prefs.edit().putLong("apk_stamp", stamp).apply()
-            File(AppEnv.sharedDir, "legacy.cin").delete()
         }
     }
 }
