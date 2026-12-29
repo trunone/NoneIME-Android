@@ -11,6 +11,7 @@ import com.github.trunone.nonime.imecore.InputEngineDelegate
 import com.github.trunone.nonime.imecore.input.HardwareKeyHandler
 import com.github.trunone.nonime.imecore.platform.Prefs
 import com.github.trunone.nonime.common.Constants
+import com.github.trunone.nonime.inputlogic.InputLogic
 
 /// 核心輸入引擎與 LatinIME 之間的橋接層。
 /// 中文／查碼模式由這裡吃下按鍵事件；英文模式交回 LatinIME 原有的 InputLogic。
@@ -95,6 +96,8 @@ class NoneImeController(private val latin: LatinIME) :
     }
 
     fun onFinishInput() {
+        clearPreedit()
+        hwKeys.reset()
         engine.resetSession()
         showingSuggestions = false
         infoToIndex.clear()
@@ -329,6 +332,10 @@ class NoneImeController(private val latin: LatinIME) :
         val selected = ic.getSelectedText(0)
         if (!selected.isNullOrEmpty()) {
             ic.commitText("", 1)
+        } else if (InputLogic.isLikelyComposeTextField(latin.currentInputEditorInfo)) {
+            // Compose fields can return stale text after deleteSurroundingText. Send a key event
+            // like the stock path does so backspace does not swallow preceding spaces.
+            latin.sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         } else {
             ic.deleteSurroundingTextInCodePoints(1, 0)
         }
@@ -528,13 +535,16 @@ class NoneImeController(private val latin: LatinIME) :
     }
 
     override fun engineDidShowCodeHint(text: String, duration: Double) {
-        Toast.makeText(latin, text, Toast.LENGTH_SHORT).show()
+        val toastDuration = if (duration > 2.0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+        Toast.makeText(latin, text, toastDuration).show()
     }
 
     override fun engineDidDeleteBack() = deleteBackward()
 
     override fun engineDidSuggest(suggestions: List<String>) {
-        if (hardKeyboardPresent() && !Prefs.suggestWithHardKeyboard) return
+        if (hardKeyboardPresent() && !Prefs.suggestWithHardKeyboard &&
+            !latin.isCandidatesBarOnlyMode()
+        ) return
         showingSuggestions = true
         engine.setCandidates(suggestions)
         refreshStrip()

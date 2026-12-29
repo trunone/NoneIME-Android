@@ -384,6 +384,8 @@ class InputEngine(
     fun handleWildcard(): Unit = sync {
         _clearOnNextLetter = false
         if (_composing.isEmpty()) return@sync
+        val maxLen = minOf(cinTable.maxCodeLength, MAX_INPUT_LENGTH)
+        if (_composing.length >= maxLen) return@sync
         _composing += "*"; _isWildcard = true
         _currentCandidates = cinTable.wildcardLookup(_composing)
         notifyComposing(); notifyCandidates()

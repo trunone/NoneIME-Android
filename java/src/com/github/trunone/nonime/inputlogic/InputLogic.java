@@ -2446,7 +2446,7 @@ public final class InputLogic {
      * deleteSurroundingText during backspace. Filter out Views, WebViews, websites and rich text
      * editors so only Compose-like fields fall back to sending a KEYCODE_DEL key event.
      */
-    private boolean isLikelyComposeTextField(final EditorInfo editorInfo) {
+    public static boolean isLikelyComposeTextField(final EditorInfo editorInfo) {
         if (editorInfo == null) {
             return false;
         }

@@ -1513,6 +1513,16 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         updateSoftInputWindowLayoutParameters();
     }
 
+    private boolean isSuggestionStripVisible() {
+        if (mInputView != null) {
+            final View strip = mInputView.findViewById(R.id.suggestion_strip_view);
+            if (strip != null) {
+                return strip.getVisibility() == View.VISIBLE;
+            }
+        }
+        return mSuggestionStripView != null && mSuggestionStripView.getVisibility() == View.VISIBLE;
+    }
+
     private void updateSoftInputWindowLayoutParameters() {
         // See {@link InputMethodService#setInputView(View)} and
         // {@link SoftInputWindow#updateWidthHeight(WindowManager.LayoutParams)}.
@@ -1521,13 +1531,17 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         if (candidatesOnly) {
             // Candidate-bar-only mode is a small overlay window the height of the suggestion
             // strip. This lets the system reserve exactly that space above the app's bottom
-            // instead of drawing a strip over a full-height window.
+            // instead of drawing a strip over a full-height window. If the strip itself is
+            // hidden (password fields, suggestions disabled), collapse the window to zero so it
+            // does not reserve a blank band or cover app content.
+            final int layoutHeight = isSuggestionStripVisible()
+                    ? LayoutParams.WRAP_CONTENT : 0;
             ViewLayoutUtils.updateLayoutHeightOf(window, LayoutParams.WRAP_CONTENT);
             if (mInputView != null) {
                 final View inputArea = window.findViewById(android.R.id.inputArea);
-                ViewLayoutUtils.updateLayoutHeightOf(inputArea, LayoutParams.WRAP_CONTENT);
+                ViewLayoutUtils.updateLayoutHeightOf(inputArea, layoutHeight);
                 ViewLayoutUtils.updateLayoutGravityOf(inputArea, Gravity.BOTTOM);
-                ViewLayoutUtils.updateLayoutHeightOf(mInputView, LayoutParams.WRAP_CONTENT);
+                ViewLayoutUtils.updateLayoutHeightOf(mInputView, layoutHeight);
             }
             return;
         }
@@ -1813,6 +1827,9 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
         final boolean shouldShowSuggestionsStrip = shouldShowSuggestionsStripUnlessPassword
                 && !currentSettingsValues.mInputAttributes.mIsPasswordField;
         mSuggestionStripView.updateVisibility(shouldShowSuggestionsStrip, isFullscreenMode());
+        if (isCandidatesBarOnlyMode()) {
+            updateSoftInputWindowLayoutParameters();
+        }
         if (!shouldShowSuggestionsStrip) {
             return;
         }

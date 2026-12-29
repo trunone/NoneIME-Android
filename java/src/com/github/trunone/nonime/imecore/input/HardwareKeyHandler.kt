@@ -29,7 +29,21 @@ class HardwareKeyHandler(private val host: Host) {
 
     private val engine get() = host.engine
     private var pendingShiftToggle = false
-    private val consumed = HashSet<Int>()
+    private var shiftLeftDown = false
+    private var shiftRightDown = false
+    private var currentDeviceId = 0
+    private val consumed = HashSet<Long>()
+
+    private fun keyId(deviceId: Int, keyCode: Int): Long =
+        (deviceId.toLong() shl 32) or (keyCode.toLong() and 0xffffffffL)
+
+    /** Clear per-session key tracking when input ends or focus changes. */
+    fun reset() {
+        pendingShiftToggle = false
+        shiftLeftDown = false
+        shiftRightDown = false
+        consumed.clear()
+    }
 
     companion object {
         /// 標準注音鍵盤配置（大千式）— 同 macOS 版 keyCodeToZhuyin
@@ -58,7 +72,7 @@ class HardwareKeyHandler(private val host: Host) {
     }
 
     private fun consume(keyCode: Int): Boolean {
-        consumed.add(keyCode)
+        consumed.add(keyId(currentDeviceId, keyCode))
         host.ensureShown()
         return true
     }
@@ -78,9 +92,13 @@ class HardwareKeyHandler(private val host: Host) {
     }
 
     fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        currentDeviceId = event.deviceId
         if (keyCode == KeyEvent.KEYCODE_SHIFT_LEFT || keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT) {
             if (event.repeatCount == 0) {
-                pendingShiftToggle = !event.isCtrlPressed && !event.isAltPressed &&
+                val isLeft = keyCode == KeyEvent.KEYCODE_SHIFT_LEFT
+                val otherDown = if (isLeft) shiftRightDown else shiftLeftDown
+                if (isLeft) shiftLeftDown = true else shiftRightDown = true
+                pendingShiftToggle = !otherDown && !event.isCtrlPressed && !event.isAltPressed &&
                     !event.isMetaPressed
             }
             return false
@@ -216,10 +234,13 @@ class HardwareKeyHandler(private val host: Host) {
     fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_SHIFT_LEFT || keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT) {
             // 單按實體 Shift（期間沒按其他鍵）→ 切換中／英；不再限制按壓時間長短
-            if (pendingShiftToggle) host.toggleLanguage()
+            val isLeft = keyCode == KeyEvent.KEYCODE_SHIFT_LEFT
+            if (isLeft) shiftLeftDown = false else shiftRightDown = false
+            val otherDown = if (isLeft) shiftRightDown else shiftLeftDown
+            if (pendingShiftToggle && !otherDown) host.toggleLanguage()
             pendingShiftToggle = false
             return false
         }
-        return consumed.remove(keyCode)
+        return consumed.remove(keyId(event.deviceId, keyCode))
     }
 }

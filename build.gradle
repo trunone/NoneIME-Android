@@ -3,6 +3,20 @@ plugins {
     id 'org.jetbrains.kotlin.android' version '2.2.20'
 }
 
+def gitCommitHash = 'nogit'
+def gitCommitCount = 0
+try {
+    gitCommitHash = providers.exec {
+        commandLine 'git', 'rev-parse', '--short=7', 'HEAD'
+    }.standardOutput.asText.get().trim()
+    gitCommitCount = providers.exec {
+        commandLine 'git', 'rev-list', '--count', 'HEAD'
+    }.standardOutput.asText.get().trim().toInteger()
+} catch (Exception ignored) {
+}
+def appVersionCode = gitCommitCount > 0 ? 1000 + gitCommitCount : 1
+def appVersionName = gitCommitHash == 'nogit' ? '1.0' : "1.0-${gitCommitHash}"
+
 android {
     namespace 'com.github.trunone.nonime'
     compileSdk 36
@@ -11,8 +25,8 @@ android {
         applicationId 'com.github.trunone.nonime'
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode appVersionCode
+        versionName appVersionName
     }
 
     sourceSets {
